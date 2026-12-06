@@ -52,6 +52,7 @@ const CREATOR_ALIASES: Record<string, string> = {
   "z-ai": "Zhipu AI",
   zai: "Zhipu AI",
   "z.ai": "Zhipu AI",
+  "z.ai (zhipu ai)": "Zhipu AI",
   moonshotai: "Moonshot AI",
   "moonshotai-cn": "Moonshot AI",
   moonshot: "Moonshot AI",
@@ -64,10 +65,13 @@ const CREATOR_ALIASES: Record<string, string> = {
   nousresearch: "NousResearch",
   "01-ai": "01.AI",
   ai21: "AI21",
+  ai21labs: "AI21",
   stepfun: "StepFun",
+  "stepfun-ai": "StepFun",
   reka: "Reka",
   rekaai: "Reka",
   xiaomi: "Xiaomi",
+  xiaomimimo: "Xiaomi",
   upstage: "Upstage",
   inception: "Inception",
   poolside: "Poolside",
@@ -78,6 +82,17 @@ const CREATOR_ALIASES: Record<string, string> = {
   baidu: "Baidu",
   meituan: "Meituan",
   openrouter: "OpenRouter",
+  "google deepmind": "Google",
+  "meta ai": "Meta",
+  "deepseek-ai": "DeepSeek",
+  cohereforai: "Cohere",
+  "mistral-community": "Mistral",
+  allenai: "AllenAI",
+  tiiuae: "TII",
+  abacusai: "Abacus.AI",
+  "abacus.ai": "Abacus.AI",
+  huggingfaceh4: "HuggingFace",
+  "thinking machines": "Thinking Machines",
 };
 
 /**
@@ -109,6 +124,16 @@ function formatSafeUrl(url: string): string {
   }
 }
 
+function assertOkResponse(response: Response, url: string): string {
+  const label = formatSafeUrl(url);
+  if (!response.ok) {
+    throw new Error(
+      `HTTP ${response.status} ${response.statusText || "Error"} from ${label}`,
+    );
+  }
+  return label;
+}
+
 /**
  * Fetch and parse JSON with timeout, status validation, and clean error messages.
  */
@@ -118,13 +143,7 @@ export async function fetchJsonWithTimeout<T = unknown>(
   timeoutMs = 15_000,
 ): Promise<T> {
   const response = await fetchWithTimeout(url, options, timeoutMs);
-  const label = formatSafeUrl(url);
-
-  if (!response.ok) {
-    throw new Error(
-      `HTTP ${response.status} ${response.statusText || "Error"} from ${label}`,
-    );
-  }
+  const label = assertOkResponse(response, url);
 
   try {
     return (await response.json()) as T;
@@ -132,6 +151,30 @@ export async function fetchJsonWithTimeout<T = unknown>(
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Invalid JSON payload from ${label}: ${message}`);
   }
+}
+
+/** Fetch a text payload with timeout and HTTP status validation. */
+export async function fetchTextWithTimeout(
+  url: string,
+  options: RequestInit = {},
+  timeoutMs = 15_000,
+): Promise<string> {
+  const response = await fetchWithTimeout(url, options, timeoutMs);
+  assertOkResponse(response, url);
+  return response.text();
+}
+
+/** Fetch binary bytes with timeout and HTTP status validation. */
+export async function fetchBytesWithTimeout(
+  url: string,
+  options: RequestInit = {},
+  timeoutMs = 15_000,
+): Promise<{ bytes: Uint8Array; contentType: string }> {
+  const response = await fetchWithTimeout(url, options, timeoutMs);
+  assertOkResponse(response, url);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const contentType = response.headers.get("content-type") ?? "";
+  return { bytes, contentType };
 }
 
 function parseFiniteNumber(value: unknown): number | undefined {
