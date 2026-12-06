@@ -1,11 +1,13 @@
 import { parse } from "csv-parse/sync";
 import {
+  createTimeoutBudget,
   fetchJsonWithTimeout,
   fetchTextWithTimeout,
   normalizeCreatorName,
   normalizeIsoDate,
   type RawModelRecord,
   type RawModelScore,
+  type TimeoutBudget,
   toNonNegativeFinite,
 } from "./types.js";
 
@@ -312,7 +314,7 @@ function parseReleaseDateId(raw: string): string | undefined {
   return normalizeIsoDate(raw);
 }
 
-async function discoverLatestReleases(timeoutMs: number): Promise<{
+async function discoverLatestReleases(budget: TimeoutBudget): Promise<{
   v2Release: string;
   v1Release: string;
 }> {
@@ -323,18 +325,24 @@ async function discoverLatestReleases(timeoutMs: number): Promise<{
     const html = await fetchTextWithTimeout(
       LIVEBENCH_BASE_URL,
       { headers: { Accept: "text/html" } },
-      timeoutMs,
+      budget,
     );
     const scriptMatch = html.match(/src=["'](\.?\/static\/js\/main\.[^"']+\.js)["']/);
     if (!scriptMatch) {
       return { v2Release, v1Release };
     }
     const jsUrl = new URL(scriptMatch[1], LIVEBENCH_BASE_URL).toString();
-    const js = await fetchTextWithTimeout(jsUrl, {}, timeoutMs);
+    const js = await fetchTextWithTimeout(jsUrl, {}, budget);
 
-    const v2Match = js.match(/Yt=\[([^\]]+)\]/);
-    if (v2Match) {
-      const releases = [...v2Match[1].matchAll(/"(\d{8})"/g)].map((m) => m[1]);
+    const v2Arrays = [
+      ...js.matchAll(
+        /\[\s*"20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])"(?:\s*,\s*"20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])")*\s*\]/g,
+      ),
+    ];
+    if (v2Arrays.length > 0) {
+      const releases = v2Arrays
+        .flatMap((m) => [...m[0].matchAll(/"(\d{8})"/g)].map((d) => d[1]))
+        .sort();
       if (releases.length > 0) {
         v2Release = releases[releases.length - 1];
       }
@@ -349,7 +357,10 @@ async function discoverLatestReleases(timeoutMs: number): Promise<{
         v1Release = dates[dates.length - 1];
       }
     }
-  } catch {
+  } catch (error) {
+    if (budget.signal.aborted) {
+      throw error;
+    }
     // Fall back to known live release IDs; downstream dataset fetches still throw on upstream outage.
   }
 
@@ -358,7 +369,7 @@ async function discoverLatestReleases(timeoutMs: number): Promise<{
 
 async function fetchV1Release(
   v1Release: string,
-  timeoutMs: number,
+  budget: TimeoutBudget,
 ): Promise<RawModelRecord[]> {
   const dateSlug = v1Release.replaceAll("-", "_");
   const primaryCsv = `${LIVEBENCH_BASE_URL}/v1/table_${dateSlug}.csv`;
@@ -366,8 +377,8 @@ async function fetchV1Release(
 
   try {
     const [csvText, categories] = await Promise.all([
-      fetchTextWithTimeout(primaryCsv, {}, timeoutMs),
-      fetchJsonWithTimeout<Record<string, unknown>>(primaryCat, {}, timeoutMs),
+      fetchTextWithTimeout(primaryCsv, {}, budget),
+      fetchJsonWithTimeout<Record<string, unknown>>(primaryCat, {}, budget),
     ]);
     return parseLiveBenchPayload({
       csvText,
@@ -375,6 +386,9 @@ async function fetchV1Release(
       evaluatedAt: v1Release,
     });
   } catch (error) {
+    if (budget.signal.aborted) {
+      throw error;
+    }
     const message = error instanceof Error ? error.message : String(error);
     if (!message.includes("HTTP 404")) {
       throw error;
@@ -382,8 +396,8 @@ async function fetchV1Release(
     const mirrorCsv = `${LIVEBENCH_GITHUB_RAW_URL}/table_${dateSlug}.csv`;
     const mirrorCat = `${LIVEBENCH_GITHUB_RAW_URL}/categories_${dateSlug}.json`;
     const [csvText, categories] = await Promise.all([
-      fetchTextWithTimeout(mirrorCsv, {}, timeoutMs),
-      fetchJsonWithTimeout<Record<string, unknown>>(mirrorCat, {}, timeoutMs),
+      fetchTextWithTimeout(mirrorCsv, {}, budget),
+      fetchJsonWithTimeout<Record<string, unknown>>(mirrorCat, {}, budget),
     ]);
     return parseLiveBenchPayload({
       csvText,
@@ -395,13 +409,13 @@ async function fetchV1Release(
 
 async function fetchV2Release(
   v2Release: string,
-  timeoutMs: number,
+  budget: TimeoutBudget,
 ): Promise<RawModelRecord[]> {
   const csvUrl = `${LIVEBENCH_BASE_URL}/data/${v2Release}/table.csv`;
   const catUrl = `${LIVEBENCH_BASE_URL}/data/${v2Release}/categories.json`;
   const [csvText, categories] = await Promise.all([
-    fetchTextWithTimeout(csvUrl, {}, timeoutMs),
-    fetchJsonWithTimeout<Record<string, unknown>>(catUrl, {}, timeoutMs),
+    fetchTextWithTimeout(csvUrl, {}, budget),
+    fetchJsonWithTimeout<Record<string, unknown>>(catUrl, {}, budget),
   ]);
   return parseLiveBenchPayload({
     csvText,
@@ -450,11 +464,12 @@ function mergeReleaseRecords(
 export async function fetchLiveBench(
   timeoutMs = 20_000,
 ): Promise<RawModelRecord[]> {
-  const { v2Release, v1Release } = await discoverLatestReleases(timeoutMs);
+  const budget = createTimeoutBudget(timeoutMs);
+  const { v2Release, v1Release } = await discoverLatestReleases(budget);
 
   const [v2Outcome, v1Outcome] = await Promise.allSettled([
-    fetchV2Release(v2Release, timeoutMs),
-    fetchV1Release(v1Release, timeoutMs),
+    fetchV2Release(v2Release, budget),
+    fetchV1Release(v1Release, budget),
   ]);
 
   if (v2Outcome.status === "rejected" && v1Outcome.status === "rejected") {

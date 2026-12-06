@@ -95,19 +95,57 @@ const CREATOR_ALIASES: Record<string, string> = {
   "thinking machines": "Thinking Machines",
 };
 
+export interface TimeoutBudget {
+  readonly signal: AbortSignal;
+  remainingMs(): number;
+}
+
 /**
- * Fetch wrapper with an AbortSignal timeout (default 15s), composed with any
- * caller-supplied AbortSignal.
+ * Create a single shared AbortSignal and remaining-ms budget for multi-step
+ * connector invocations so retries/pagination cannot exceed one connector timeout.
+ */
+export function createTimeoutBudget(timeoutMs: number): TimeoutBudget {
+  const safeTimeoutMs = Math.max(1, Math.floor(timeoutMs));
+  const deadline = Date.now() + safeTimeoutMs;
+  const signal = AbortSignal.timeout(safeTimeoutMs);
+  return {
+    signal,
+    remainingMs: () => Math.max(0, deadline - Date.now()),
+  };
+}
+
+/**
+ * Fetch wrapper with an AbortSignal timeout (default 15s) or shared TimeoutBudget,
+ * composed with any caller-supplied AbortSignal.
  */
 export async function fetchWithTimeout(
   url: string,
   options: RequestInit = {},
-  timeoutMs = 15_000,
+  timeout: number | TimeoutBudget = 15_000,
 ): Promise<Response> {
-  const timeoutSignal = AbortSignal.timeout(timeoutMs);
-  const signal = options.signal
-    ? AbortSignal.any([options.signal, timeoutSignal])
-    : timeoutSignal;
+  const timeoutMs =
+    typeof timeout === "number" ? timeout : timeout.remainingMs();
+  const budgetSignal = typeof timeout === "number" ? undefined : timeout.signal;
+
+  if (options.signal?.aborted) {
+    throw options.signal.reason;
+  }
+  if (budgetSignal?.aborted) {
+    throw budgetSignal.reason;
+  }
+  if (timeoutMs <= 0) {
+    throw new DOMException(
+      "The operation was aborted due to timeout",
+      "TimeoutError",
+    );
+  }
+
+  const signals: AbortSignal[] = [];
+  if (options.signal) {
+    signals.push(options.signal);
+  }
+  signals.push(budgetSignal ?? AbortSignal.timeout(timeoutMs));
+  const signal = signals.length === 1 ? signals[0] : AbortSignal.any(signals);
 
   return fetch(url, {
     ...options,
@@ -140,9 +178,9 @@ function assertOkResponse(response: Response, url: string): string {
 export async function fetchJsonWithTimeout<T = unknown>(
   url: string,
   options: RequestInit = {},
-  timeoutMs = 15_000,
+  timeout: number | TimeoutBudget = 15_000,
 ): Promise<T> {
-  const response = await fetchWithTimeout(url, options, timeoutMs);
+  const response = await fetchWithTimeout(url, options, timeout);
   const label = assertOkResponse(response, url);
 
   try {
@@ -157,9 +195,9 @@ export async function fetchJsonWithTimeout<T = unknown>(
 export async function fetchTextWithTimeout(
   url: string,
   options: RequestInit = {},
-  timeoutMs = 15_000,
+  timeout: number | TimeoutBudget = 15_000,
 ): Promise<string> {
-  const response = await fetchWithTimeout(url, options, timeoutMs);
+  const response = await fetchWithTimeout(url, options, timeout);
   assertOkResponse(response, url);
   return response.text();
 }
@@ -168,9 +206,9 @@ export async function fetchTextWithTimeout(
 export async function fetchBytesWithTimeout(
   url: string,
   options: RequestInit = {},
-  timeoutMs = 15_000,
+  timeout: number | TimeoutBudget = 15_000,
 ): Promise<{ bytes: Uint8Array; contentType: string }> {
-  const response = await fetchWithTimeout(url, options, timeoutMs);
+  const response = await fetchWithTimeout(url, options, timeout);
   assertOkResponse(response, url);
   const bytes = new Uint8Array(await response.arrayBuffer());
   const contentType = response.headers.get("content-type") ?? "";

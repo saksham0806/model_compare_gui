@@ -102,6 +102,46 @@ describe("benchmark connectors", () => {
       ]);
     });
 
+    it("falls back to model_metadata.csv date when CSV Release date cell is empty", () => {
+      const benchmarkCsv = [
+        "Model version,Best score (across scorers),Release date,Organization,Started at",
+        "glm-5.4_max,0.905,,Z.ai (Zhipu AI),2026-12-03T16:41:52.000Z",
+      ].join("\n");
+
+      const records = parseEpochAiZipOrCsv({
+        "gpqa_diamond.csv": benchmarkCsv,
+        "model_metadata.csv": readFixture("epochAi-model-metadata.csv"),
+      });
+
+      expect(records).toHaveLength(1);
+      expect(records[0].releaseDate).toBe("2026-11-23");
+    });
+
+    it("enforces a single shared timeout budget across Epoch AI 404 discovery fallback", async () => {
+      vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
+        return new Promise<Response>((resolve, reject) => {
+          const signal = init?.signal;
+          if (signal?.aborted) {
+            reject(signal.reason);
+            return;
+          }
+          const timer = setTimeout(() => {
+            resolve(new Response("Not Found", { status: 404, statusText: "Not Found" }));
+          }, 30);
+          signal?.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              reject(signal.reason);
+            },
+            { once: true },
+          );
+        });
+      });
+
+      await expect(fetchEpochAi(45)).rejects.toThrow(/abort|timeout/i);
+    });
+
     it("throws descriptive error when Epoch AI returns HTTP failure", async () => {
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(
@@ -263,6 +303,89 @@ describe("benchmark connectors", () => {
         qwen38?.scores.find((s) => s.metricKey === "livebench_global")
           ?.evaluatedAt,
       ).toBe("2026-11-06");
+    });
+
+    it("discovers renamed minified v2 date arrays in LiveBench JS bundle without relying on Yt", async () => {
+      const v1Csv = readFixture("livebench-v1-table.csv");
+      const v1Cat = readFixture("livebench-v1-categories.json");
+      const v2Csv = readFixture("livebench-v2-table.csv");
+      const v2Cat = readFixture("livebench-v2-categories.json");
+      const requestedUrls: string[] = [];
+
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        requestedUrls.push(url);
+        if (url === "https://livebench.ai") {
+          return new Response(
+            '<script src="./static/js/main.renamed99.js"></script>',
+            { status: 200 },
+          );
+        }
+        if (url === "https://livebench.ai/static/js/main.renamed99.js") {
+          return new Response(
+            'const Zt=["20261201","20261215"],Wu=["2024-06-24","2026-08-01"];',
+            { status: 200 },
+          );
+        }
+        if (url.endsWith("/data/20261215/table.csv")) {
+          return new Response(v2Csv, { status: 200 });
+        }
+        if (url.endsWith("/data/20261215/categories.json")) {
+          return new Response(v2Cat, { status: 200 });
+        }
+        if (url.endsWith("/v1/table_2026_08_01.csv")) {
+          return new Response(v1Csv, { status: 200 });
+        }
+        if (url.endsWith("/v1/categories_2026_08_01.json")) {
+          return new Response(v1Cat, { status: 200 });
+        }
+        return new Response("Not Found", { status: 404 });
+      });
+
+      const records = await fetchLiveBench();
+      expect(records).toHaveLength(13);
+      expect(requestedUrls).toContain(
+        "https://livebench.ai/data/20261215/table.csv",
+      );
+      expect(requestedUrls).toContain(
+        "https://livebench.ai/v1/table_2026_08_01.csv",
+      );
+      const fable = records.find((r) => r.sourceModelId === "claude-fable-5.2");
+      expect(fable?.scores[0].evaluatedAt).toBe("2026-12-15");
+    });
+
+    it("enforces a single shared timeout budget across LiveBench discovery and dataset fetches", async () => {
+      vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+        const url = String(input);
+        return new Promise<Response>((resolve, reject) => {
+          const signal = init?.signal;
+          if (signal?.aborted) {
+            reject(signal.reason);
+            return;
+          }
+          const timer = setTimeout(() => {
+            if (url === "https://livebench.ai") {
+              resolve(
+                new Response('<script src="./static/js/main.slow.js"></script>', {
+                  status: 200,
+                }),
+              );
+            } else {
+              resolve(new Response("const a=1;", { status: 200 }));
+            }
+          }, 30);
+          signal?.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              reject(signal.reason);
+            },
+            { once: true },
+          );
+        });
+      });
+
+      await expect(fetchLiveBench(45)).rejects.toThrow(/abort|timeout/i);
     });
 
     it("throws when LiveBench upstream returns non-OK HTTP responses", async () => {
@@ -455,6 +578,51 @@ describe("benchmark connectors", () => {
       expect(filterUrl.searchParams.get("where")).toContain(
         "01-ai/Yi-1.5-34B",
       );
+    });
+
+    it("enforces a single shared timeout budget across paginated Hugging Face slice requests", async () => {
+      const fixturePayload = JSON.parse(readFixture("huggingface-rows.json"));
+      const qwenRow = fixturePayload.rows[5];
+      let callCount = 0;
+
+      vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+        callCount += 1;
+        const offset = Number(new URL(String(input)).searchParams.get("offset"));
+        return new Promise<Response>((resolve, reject) => {
+          const signal = init?.signal;
+          if (signal?.aborted) {
+            reject(signal.reason);
+            return;
+          }
+          const timer = setTimeout(() => {
+            const fillerRows = Array.from({ length: 100 }, (_, i) => ({
+              row: {
+                ...qwenRow.row,
+                fullname: `org/model-${offset + i}`,
+              },
+            }));
+            resolve(
+              new Response(
+                JSON.stringify({ rows: fillerRows, num_rows_total: 470 }),
+                { status: 200, headers: { "content-type": "application/json" } },
+              ),
+            );
+          }, 25);
+          signal?.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              reject(signal.reason);
+            },
+            { once: true },
+          );
+        });
+      });
+
+      await expect(fetchHuggingFaceTopSlice(300, 40)).rejects.toThrow(
+        /abort|timeout/i,
+      );
+      expect(callCount).toBeLessThan(3);
     });
   });
 });

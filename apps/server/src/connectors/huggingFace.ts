@@ -1,4 +1,5 @@
 import {
+  createTimeoutBudget,
   fetchJsonWithTimeout,
   normalizeCreatorName,
   normalizeIsoDate,
@@ -276,6 +277,7 @@ export async function fetchHuggingFaceTopSlice(
     return [];
   }
 
+  const budget = createTimeoutBudget(timeoutMs);
   const rawRows: unknown[] = [];
   for (let offset = 0; offset < limit; offset += HF_PAGE_SIZE) {
     const length = Math.min(HF_PAGE_SIZE, limit - offset);
@@ -287,7 +289,7 @@ export async function fetchHuggingFaceTopSlice(
     const payload = await fetchJsonWithTimeout<HfPaginatedResponse>(
       url,
       { headers: { Accept: "application/json" } },
-      timeoutMs,
+      budget,
     );
     const pageRows = Array.isArray(payload.rows) ? payload.rows : [];
     rawRows.push(...pageRows);
@@ -320,6 +322,7 @@ export async function fetchHuggingFaceByIds(
     return [];
   }
 
+  const budget = createTimeoutBudget(timeoutMs);
   const rawRows: unknown[] = [];
   for (let i = 0; i < uniqueIds.length; i += HF_FILTER_BATCH_SIZE) {
     const batch = uniqueIds.slice(i, i + HF_FILTER_BATCH_SIZE);
@@ -334,7 +337,7 @@ export async function fetchHuggingFaceByIds(
     const payload = await fetchJsonWithTimeout<HfPaginatedResponse>(
       url,
       { headers: { Accept: "application/json" } },
-      timeoutMs,
+      budget,
     );
     if (Array.isArray(payload.rows)) {
       rawRows.push(...payload.rows);

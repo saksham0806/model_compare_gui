@@ -1,12 +1,14 @@
 import { unzipSync } from "fflate";
 import { parse } from "csv-parse/sync";
 import {
+  createTimeoutBudget,
   fetchBytesWithTimeout,
   fetchTextWithTimeout,
   normalizeCreatorName,
   normalizeIsoDate,
   type RawModelRecord,
   type RawModelScore,
+  type TimeoutBudget,
   toNonNegativeFinite,
 } from "./types.js";
 
@@ -547,7 +549,7 @@ export function parseEpochAiZipOrCsv(
 
       const meta = modelMeta.get(modelVersion);
       const evaluatedAt = extractEvaluationDate(row);
-      const releaseDate = normalizeIsoDate(row["Release date"] ?? meta?.date);
+      const releaseDate = normalizeIsoDate(row["Release date"]) ?? meta?.date;
       const creator = normalizeEpochCreator(
         meta?.organization || row.Organization,
       );
@@ -609,11 +611,11 @@ export function parseEpochAiZipOrCsv(
   }));
 }
 
-async function discoverEpochZipUrl(timeoutMs: number): Promise<string> {
+async function discoverEpochZipUrl(budget: TimeoutBudget): Promise<string> {
   const html = await fetchTextWithTimeout(
     EPOCH_USE_THIS_DATA_URL,
     { headers: { Accept: "text/html" } },
-    timeoutMs,
+    budget,
   );
   const match = html.match(/href=["']([^"']*benchmark[^"']*\.zip)["']/i);
   if (!match) {
@@ -628,6 +630,7 @@ async function discoverEpochZipUrl(timeoutMs: number): Promise<string> {
 export async function fetchEpochAi(
   timeoutMs = 20_000,
 ): Promise<RawModelRecord[]> {
+  const budget = createTimeoutBudget(timeoutMs);
   let zipBytes: Uint8Array;
   let contentType: string;
 
@@ -635,20 +638,23 @@ export async function fetchEpochAi(
     const result = await fetchBytesWithTimeout(
       EPOCH_BENCHMARK_ZIP_URL,
       { headers: { Accept: "application/zip, application/octet-stream" } },
-      timeoutMs,
+      budget,
     );
     zipBytes = result.bytes;
     contentType = result.contentType;
   } catch (error) {
+    if (budget.signal.aborted) {
+      throw error;
+    }
     const message = error instanceof Error ? error.message : String(error);
     if (!message.includes("HTTP 404")) {
       throw error;
     }
-    const discoveredUrl = await discoverEpochZipUrl(timeoutMs);
+    const discoveredUrl = await discoverEpochZipUrl(budget);
     const fallback = await fetchBytesWithTimeout(
       discoveredUrl,
       { headers: { Accept: "application/zip, application/octet-stream" } },
-      timeoutMs,
+      budget,
     );
     zipBytes = fallback.bytes;
     contentType = fallback.contentType;
