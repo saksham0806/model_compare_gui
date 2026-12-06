@@ -290,6 +290,20 @@ describe("resolveCatalog", () => {
           rawName: "Qwen 3.8 Max (free)",
           creator: "Qwen",
           contextLength: 131072,
+          pricing: { inputPer1M: 0, outputPer1M: 0 },
+          scores: [],
+        },
+        {
+          source: "models_dev",
+          sourceModelId: "freehost/qwen3.8-max",
+          rawName: "Qwen3.8-Max",
+          creator: "Alibaba",
+          pricing: {
+            inputPer1M: 0,
+            outputPer1M: 0,
+            hostId: "freehost",
+            isFirstParty: false,
+          },
           scores: [],
         },
         {
@@ -600,6 +614,82 @@ describe("resolveCatalog", () => {
     expect(custom.metrics.input_price_per_1m.isOverridden).toBe(true);
     // 0.75 * 2.0 + 0.25 * 1.5 = 1.875
     expect(custom.metrics.blended_price_per_1m.value).toBeCloseTo(1.875, 6);
+    expect(custom.metrics.blended_price_per_1m.observations[0]?.rawValue).toBeCloseTo(
+      1.875,
+      6,
+    );
+    expect(custom.metrics.blended_price_per_1m.observations[0]?.isUserOverride).toBe(
+      true,
+    );
+    expect(custom.metrics.blended_price_per_1m.observations[0]?.evaluatedAt).toBe(
+      "2026-12-06T01:05:00Z",
+    );
+  });
+
+  it("recomputes blended_price_per_1m observations when one inherited price metric is overridden on a variant and drops $0/:free-only pricing", () => {
+    const { models } = resolveCatalog(
+      [
+        {
+          source: "openrouter",
+          sourceModelId: "openai/o3",
+          rawName: "o3",
+          creator: "OpenAI",
+          pricing: { inputPer1M: 10, outputPer1M: 40 },
+          scores: [],
+        },
+        {
+          source: "epoch_ai",
+          sourceModelId: "o3-high",
+          rawName: "o3 (high)",
+          creator: "OpenAI",
+          scores: [
+            {
+              metricKey: "gpqa_diamond",
+              value: 87.7,
+              unit: "%",
+              sourceUrl: "https://epoch.ai",
+            },
+          ],
+        },
+        {
+          source: "openrouter",
+          sourceModelId: "acme/free-only:free",
+          rawName: "Free Only (free)",
+          creator: "Acme",
+          pricing: { inputPer1M: 0, outputPer1M: 0 },
+          scores: [],
+        },
+      ],
+      [],
+      [
+        {
+          modelId: "openai/o3::high",
+          metricKey: "output_price_per_1m",
+          value: 80,
+          updatedAt: "2026-12-06T03:00:00Z",
+        },
+      ],
+    );
+
+    const o3High = models.find((m) => m.id === "openai/o3::high");
+    expect(o3High).toBeDefined();
+    // 0.75 * 10 (inherited) + 0.25 * 80 (overridden) = 27.5
+    expect(o3High?.metrics.blended_price_per_1m.value).toBeCloseTo(27.5, 6);
+    expect(
+      o3High?.metrics.blended_price_per_1m.observations[0]?.rawValue,
+    ).toBeCloseTo(27.5, 6);
+    expect(
+      o3High?.metrics.blended_price_per_1m.observations[0]?.isUserOverride,
+    ).toBe(true);
+    expect(
+      o3High?.metrics.blended_price_per_1m.observations[0]?.evaluatedAt,
+    ).toBe("2026-12-06T03:00:00Z");
+
+    const freeOnly = models.find((m) => m.id === "acme/free-only::default");
+    expect(freeOnly).toBeDefined();
+    expect(freeOnly?.metrics.input_price_per_1m).toBeUndefined();
+    expect(freeOnly?.metrics.output_price_per_1m).toBeUndefined();
+    expect(freeOnly?.metrics.blended_price_per_1m).toBeUndefined();
   });
 
   it("merges unknown-creator records without duplicating known records and resolves real upstream fixtures into valid shared schemas", () => {

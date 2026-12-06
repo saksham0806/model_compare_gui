@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CanonicalModel, MetricDefinition } from "@model-compare/shared";
 import {
   computeCatalogCoverage,
+  deriveBlendedPriceCell,
   normalizeCatalogMetrics,
 } from "./normalization.js";
 
@@ -309,5 +310,66 @@ describe("normalizeCatalogMetrics", () => {
 
     const coverage = computeCatalogCoverage(normalized, metrics);
     expect(coverage.get("m1")).toEqual({ value: null, covered: 0, total: 1 });
+  });
+
+  it("recomputes blended_price_per_1m observation when component price changes or is overridden", () => {
+    const derived = deriveBlendedPriceCell(
+      {
+        value: 2,
+        normalized: null,
+        isInherited: false,
+        isOverridden: true,
+        observations: [
+          {
+            source: "user_custom",
+            rawValue: 2,
+            unit: "usd_per_1m",
+            evaluatedAt: "2026-12-06T02:00:00Z",
+            isUserOverride: true,
+          },
+        ],
+      },
+      {
+        value: 10,
+        normalized: null,
+        isInherited: true,
+        isOverridden: false,
+        observations: [
+          {
+            source: "openrouter",
+            rawValue: 10,
+            unit: "usd_per_1m",
+            evaluatedAt: "2026-12-05T00:00:00Z",
+            isUserOverride: false,
+            note: "inherited from family",
+          },
+        ],
+      },
+      {
+        value: 17.5,
+        normalized: null,
+        isInherited: true,
+        isOverridden: false,
+        observations: [
+          {
+            source: "openrouter",
+            rawValue: 17.5,
+            unit: "usd_per_1m",
+            isUserOverride: false,
+            note: "stale observation",
+          },
+        ],
+      },
+    );
+
+    expect(derived?.value).toBe(4);
+    expect(derived?.isInherited).toBe(true);
+    expect(derived?.observations).toHaveLength(1);
+    expect(derived?.observations[0]).toMatchObject({
+      source: "user_custom",
+      rawValue: 4,
+      evaluatedAt: "2026-12-06T02:00:00Z",
+      isUserOverride: true,
+    });
   });
 });

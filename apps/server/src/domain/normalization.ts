@@ -23,6 +23,34 @@ function cloneCell(cell: MetricCell): MetricCell {
   };
 }
 
+function findOverridingObservation(
+  inputCell: MetricCell,
+  outputCell: MetricCell,
+) {
+  const candidates = [
+    ...(inputCell.isOverridden
+      ? [
+          inputCell.observations.find((obs) => obs.isUserOverride) ??
+            inputCell.observations[0],
+        ]
+      : []),
+    ...(outputCell.isOverridden
+      ? [
+          outputCell.observations.find((obs) => obs.isUserOverride) ??
+            outputCell.observations[0],
+        ]
+      : []),
+  ].filter((obs) => obs !== undefined);
+
+  if (candidates.length === 0) {
+    return undefined;
+  }
+  candidates.sort((a, b) =>
+    (b.evaluatedAt ?? "").localeCompare(a.evaluatedAt ?? ""),
+  );
+  return candidates[0];
+}
+
 /**
  * Derive a 3:1 blended price cell (`0.75 * input + 0.25 * output`) when both
  * input and output prices exist and `blended_price_per_1m` has not been directly overridden.
@@ -55,36 +83,53 @@ export function deriveBlendedPriceCell(
   const maxOutput = outputCell.priceRange?.max ?? outputCell.value;
   const minBlended = roundUsd(0.75 * minInput + 0.25 * minOutput);
   const maxBlended = roundUsd(0.75 * maxInput + 0.25 * maxOutput);
-  const primaryObs = inputCell.observations[0] ?? outputCell.observations[0];
 
-  const observations =
-    existingBlended && existingBlended.observations.length > 0
-      ? existingBlended.observations.map((obs) => ({ ...obs }))
-      : primaryObs
-        ? [
-            {
-              source: primaryObs.source,
-              rawValue: blendedValue,
-              unit: "usd_per_1m" as const,
-              ...(primaryObs.evaluatedAt !== undefined
-                ? { evaluatedAt: primaryObs.evaluatedAt }
-                : {}),
-              ...(primaryObs.sourceUrl !== undefined
-                ? { sourceUrl: primaryObs.sourceUrl }
-                : {}),
-              isUserOverride: false,
-              note:
-                inputCell.isInherited || outputCell.isInherited
-                  ? "Derived 75% input / 25% output · inherited from family"
-                  : "Derived 75% input / 25% output",
-            },
-          ]
-        : [];
+  const isInherited = inputCell.isInherited || outputCell.isInherited;
+  const hasOverriddenComponent = Boolean(
+    inputCell.isOverridden || outputCell.isOverridden,
+  );
+  const overrideObs = hasOverriddenComponent
+    ? findOverridingObservation(inputCell, outputCell)
+    : undefined;
+  const primaryObs =
+    overrideObs ?? inputCell.observations[0] ?? outputCell.observations[0];
+
+  const shouldRecomputeObservations =
+    !existingBlended ||
+    existingBlended.observations.length === 0 ||
+    existingBlended.value !== blendedValue ||
+    hasOverriddenComponent ||
+    existingBlended.isInherited !== isInherited;
+
+  let observations: MetricCell["observations"];
+  if (!shouldRecomputeObservations && existingBlended) {
+    observations = existingBlended.observations.map((obs) => ({ ...obs }));
+  } else if (primaryObs || hasOverriddenComponent) {
+    const evaluatedAt = overrideObs?.evaluatedAt ?? primaryObs?.evaluatedAt;
+    const sourceUrl = hasOverriddenComponent
+      ? undefined
+      : primaryObs?.sourceUrl;
+    observations = [
+      {
+        source: overrideObs?.source ?? primaryObs?.source ?? "user_custom",
+        rawValue: blendedValue,
+        unit: "usd_per_1m" as const,
+        ...(evaluatedAt !== undefined ? { evaluatedAt } : {}),
+        ...(sourceUrl !== undefined ? { sourceUrl } : {}),
+        isUserOverride: hasOverriddenComponent,
+        note: isInherited
+          ? "Derived 75% input / 25% output · inherited from family"
+          : "Derived 75% input / 25% output",
+      },
+    ];
+  } else {
+    observations = [];
+  }
 
   return {
     value: blendedValue,
     normalized: null,
-    isInherited: inputCell.isInherited || outputCell.isInherited,
+    isInherited,
     isOverridden: false,
     ...(minBlended < maxBlended
       ? { priceRange: { min: minBlended, max: maxBlended } }

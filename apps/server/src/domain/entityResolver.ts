@@ -628,6 +628,25 @@ function computeMedian(values: number[]): number {
   return Math.round(((sorted[mid - 1] + sorted[mid]) / 2) * 1_000_000) / 1_000_000;
 }
 
+function isValidPaidPricing(entry: IndexedRecord): boolean {
+  if (entry.parsed.isFreeRoute) {
+    return false;
+  }
+  const pricing = entry.record.pricing;
+  if (!pricing) {
+    return false;
+  }
+  if (
+    !Number.isFinite(pricing.inputPer1M) ||
+    !Number.isFinite(pricing.outputPer1M) ||
+    pricing.inputPer1M < 0 ||
+    pricing.outputPer1M < 0
+  ) {
+    return false;
+  }
+  return !(pricing.inputPer1M === 0 && pricing.outputPer1M === 0);
+}
+
 function selectCanonicalPricing(
   records: IndexedRecord[],
 ): PricingSelection | undefined {
@@ -635,12 +654,12 @@ function selectCanonicalPricing(
     (entry) =>
       (entry.record.source === "models_dev" ||
         entry.record.source === "openrouter") &&
-      entry.record.pricing !== undefined,
+      isValidPaidPricing(entry),
   );
   const aaEntries = records.filter(
     (entry) =>
       entry.record.source === "artificial_analysis" &&
-      entry.record.pricing !== undefined,
+      isValidPaidPricing(entry),
   );
 
   const firstParty = catalogEntries.filter(isFirstPartyModelsDev);
@@ -825,8 +844,14 @@ function inheritFamilySpecs(
   baseModel: CanonicalModel,
 ): CanonicalModel {
   const nextMetrics = { ...variantModel.metrics };
+  const variantSuppliedPrice =
+    variantModel.metrics.input_price_per_1m !== undefined ||
+    variantModel.metrics.output_price_per_1m !== undefined;
 
   for (const key of INHERITABLE_METRIC_KEYS) {
+    if (key === "blended_price_per_1m" && variantSuppliedPrice) {
+      continue;
+    }
     if (nextMetrics[key] === undefined && baseModel.metrics[key] !== undefined) {
       nextMetrics[key] = cloneInheritedCell(baseModel.metrics[key]);
     }
