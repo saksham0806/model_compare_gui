@@ -185,4 +185,24 @@ describe("UserStateStore", () => {
     expect(pub.defaultShowSparse).toBe(true);
     expect(readdirSync(dir)).toEqual(["user-state.json"]);
   });
+
+  it("preserves aaApiKey when patch passes undefined and clears it on empty string", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mc-state-"));
+    dirs.push(dir);
+    const store = createUserStateStore(join(dir, "user-state.json"));
+
+    await store.updateSettings({ aaApiKey: "aa_secret_12345678", theme: "light" });
+
+    const preserved = await store.updateSettings({
+      theme: "dark",
+      aaApiKey: undefined,
+    });
+    expect(preserved.theme).toBe("dark");
+    expect(preserved.hasAaApiKey).toBe(true);
+    expect(preserved.aaApiKeyMasked).toBe("aa_s...5678");
+
+    const cleared = await store.updateSettings({ aaApiKey: "" });
+    expect(cleared.hasAaApiKey).toBe(false);
+    expect(cleared.aaApiKeyMasked).toBeNull();
+  });
 });

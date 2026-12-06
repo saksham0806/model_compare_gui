@@ -172,7 +172,9 @@ export function createUserStateStore(filePath: string): UserStateStore {
             patch.defaultShowSparse ?? current.settings.defaultShowSparse,
         };
         const nextKey =
-          "aaApiKey" in patch ? patch.aaApiKey?.trim() : current.settings.aaApiKey;
+          patch.aaApiKey !== undefined
+            ? patch.aaApiKey.trim()
+            : current.settings.aaApiKey;
         if (nextKey) {
           nextSettings.aaApiKey = nextKey;
         }
