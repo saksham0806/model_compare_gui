@@ -256,6 +256,41 @@ describe("Hono REST API routes", () => {
     });
     expect(badImportRes.status).toBe(400);
 
+    // Non-huggingface source -> 400
+    const nonHfSourceRes = await app.request("/api/hf-import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        record: { ...deepRecord, source: "openrouter" },
+      }),
+    });
+    expect(nonHfSourceRes.status).toBe(400);
+
+    // Empty/whitespace hfRepoId -> 400
+    const blankRepoIdRes = await app.request("/api/hf-import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        record: { ...deepRecord, hfRepoId: "   " },
+      }),
+    });
+    expect(blankRepoIdRes.status).toBe(400);
+
+    // Omitted hfRepoId defaults from sourceModelId
+    const { hfRepoId: _omitted, ...recordWithoutRepoId } = deepRecord;
+    const defaultedRepoImportRes = await app.request("/api/hf-import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ record: recordWithoutRepoId }),
+    });
+    expect(defaultedRepoImportRes.status).toBe(200);
+    const defaultedBody = (await defaultedRepoImportRes.json()) as {
+      imported: Array<{ hfRepoId?: string | null }>;
+    };
+    expect(defaultedBody.imported[0]?.hfRepoId).toBe(
+      "Qwen/Qwen2.5-72B-Instruct",
+    );
+
     // Valid import -> adds into session catalog
     const importRes = await app.request("/api/hf-import", {
       method: "POST",
@@ -414,6 +449,39 @@ describe("Hono REST API routes", () => {
     });
     expect(badRes.status).toBe(400);
 
+    const badIdRes = await app.request("/api/custom-models", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "openai/gpt-5",
+        name: "Bad ID",
+        creator: "Lab",
+      }),
+    });
+    expect(badIdRes.status).toBe(400);
+
+    const whitespaceIdRes = await app.request("/api/custom-models", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "   ",
+        name: "Blank ID",
+        creator: "Lab",
+      }),
+    });
+    expect(whitespaceIdRes.status).toBe(400);
+
+    const negativeSpecsRes = await app.request("/api/custom-models", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Negative Specs",
+        creator: "Lab",
+        specs: { contextLength: -100, inputPricePer1M: -1 },
+      }),
+    });
+    expect(negativeSpecsRes.status).toBe(400);
+
     const createRes = await app.request("/api/custom-models", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -445,6 +513,24 @@ describe("Hono REST API routes", () => {
       { method: "DELETE" },
     );
     expect(deleteMissingRes.status).toBe(404);
+
+    // Unencoded slash deletion: DELETE /api/custom-models/custom/<uuid>
+    const createSecondRes = await app.request("/api/custom-models", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "custom/unencoded-slash-1",
+        name: "Unencoded Slash Model",
+        creator: "Acme",
+      }),
+    });
+    expect(createSecondRes.status).toBe(201);
+
+    const unencodedDeleteRes = await app.request(
+      "/api/custom-models/custom/unencoded-slash-1",
+      { method: "DELETE" },
+    );
+    expect(unencodedDeleteRes.status).toBe(200);
   });
 
   it("upserts and deletes score overrides and pins deeper HF models on override", async () => {
@@ -549,7 +635,8 @@ describe("Hono REST API routes", () => {
     expect(initialSettings.hasAaApiKey).toBe(false);
     expect(initialSettings.aaApiKeyMasked).toBeNull();
 
-    // Save AA API key -> masked in response, triggers AA sync
+    // Save AA API key -> masked in response, triggers AA sync atomically without redundant read()
+    const readSpy = vi.spyOn(userStateStore, "read");
     const secretKey = "aa_secret_key_12345678";
     const putKeyRes = await app.request("/api/settings", {
       method: "PUT",
@@ -557,6 +644,10 @@ describe("Hono REST API routes", () => {
       body: JSON.stringify({ aaApiKey: secretKey }),
     });
     expect(putKeyRes.status).toBe(200);
+    // PUT /api/settings itself must not call userStateStore.read() outside the write queue
+    // (1 call comes from syncSource("artificial_analysis") reading the updated key)
+    expect(readSpy.mock.calls.length).toBeLessThanOrEqual(1);
+    readSpy.mockRestore();
     const rawPutKeyText = await putKeyRes.text();
     expect(rawPutKeyText).not.toContain(secretKey);
     const putKeySettings = PublicSettingsSchema.parse(JSON.parse(rawPutKeyText));

@@ -205,4 +205,33 @@ describe("UserStateStore", () => {
     expect(cleared.hasAaApiKey).toBe(false);
     expect(cleared.aaApiKeyMasked).toBeNull();
   });
+
+  it("reports aaApiKeyChanged atomically via updateSettingsWithChange", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mc-state-"));
+    dirs.push(dir);
+    const store = createUserStateStore(join(dir, "user-state.json"));
+
+    const setRes = await store.updateSettingsWithChange({
+      aaApiKey: "  aa_secret_12345678  ",
+    });
+    expect(setRes.aaApiKeyChanged).toBe(true);
+    expect(setRes.settings.hasAaApiKey).toBe(true);
+
+    const sameRes = await store.updateSettingsWithChange({
+      aaApiKey: "aa_secret_12345678",
+      theme: "light",
+    });
+    expect(sameRes.aaApiKeyChanged).toBe(false);
+    expect(sameRes.settings.theme).toBe("light");
+
+    const omittedRes = await store.updateSettingsWithChange({
+      defaultShowSparse: true,
+    });
+    expect(omittedRes.aaApiKeyChanged).toBe(false);
+    expect(omittedRes.settings.hasAaApiKey).toBe(true);
+
+    const clearedRes = await store.updateSettingsWithChange({ aaApiKey: "   " });
+    expect(clearedRes.aaApiKeyChanged).toBe(true);
+    expect(clearedRes.settings.hasAaApiKey).toBe(false);
+  });
 });

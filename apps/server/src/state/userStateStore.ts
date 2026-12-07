@@ -50,10 +50,18 @@ export interface UpsertScoreOverrideInput {
   note?: string;
 }
 
+export interface UpdateSettingsResult {
+  settings: PublicSettings;
+  aaApiKeyChanged: boolean;
+}
+
 export interface UserStateStore {
   read(): Promise<UserState>;
   getPublicSettings(): Promise<PublicSettings>;
   updateSettings(patch: Partial<AppSettings>): Promise<PublicSettings>;
+  updateSettingsWithChange(
+    patch: Partial<AppSettings>
+  ): Promise<UpdateSettingsResult>;
   createPool(input: CreatePoolInput): Promise<PoolPreset>;
   updatePool(id: string, patch: UpdatePoolInput): Promise<PoolPreset>;
   deletePool(id: string): Promise<boolean>;
@@ -154,6 +162,39 @@ export function createUserStateStore(filePath: string): UserStateStore {
     });
   }
 
+  function applySettingsPatch(
+    patch: Partial<AppSettings>
+  ): Promise<UpdateSettingsResult> {
+    return mutate((current) => {
+      const prevKey = current.settings.aaApiKey?.trim() ?? "";
+      const nextSettings: AppSettings = {
+        theme: patch.theme ?? current.settings.theme,
+        defaultShowSparse:
+          patch.defaultShowSparse ?? current.settings.defaultShowSparse,
+      };
+      const nextKey =
+        patch.aaApiKey !== undefined
+          ? patch.aaApiKey.trim()
+          : current.settings.aaApiKey;
+      if (nextKey) {
+        nextSettings.aaApiKey = nextKey;
+      }
+      const validatedSettings = AppSettingsSchema.parse(nextSettings);
+      const nextState: UserState = {
+        ...current,
+        settings: validatedSettings,
+      };
+      return {
+        state: nextState,
+        result: {
+          settings: toPublicSettings(validatedSettings),
+          aaApiKeyChanged:
+            patch.aaApiKey !== undefined && (nextKey ?? "") !== prevKey,
+        },
+      };
+    });
+  }
+
   return {
     read(): Promise<UserState> {
       return enqueue(() => readFromDisk());
@@ -165,29 +206,13 @@ export function createUserStateStore(filePath: string): UserStateStore {
     },
 
     updateSettings(patch: Partial<AppSettings>): Promise<PublicSettings> {
-      return mutate((current) => {
-        const nextSettings: AppSettings = {
-          theme: patch.theme ?? current.settings.theme,
-          defaultShowSparse:
-            patch.defaultShowSparse ?? current.settings.defaultShowSparse,
-        };
-        const nextKey =
-          patch.aaApiKey !== undefined
-            ? patch.aaApiKey.trim()
-            : current.settings.aaApiKey;
-        if (nextKey) {
-          nextSettings.aaApiKey = nextKey;
-        }
-        const validatedSettings = AppSettingsSchema.parse(nextSettings);
-        const nextState: UserState = {
-          ...current,
-          settings: validatedSettings,
-        };
-        return {
-          state: nextState,
-          result: toPublicSettings(validatedSettings),
-        };
-      });
+      return applySettingsPatch(patch).then((result) => result.settings);
+    },
+
+    updateSettingsWithChange(
+      patch: Partial<AppSettings>
+    ): Promise<UpdateSettingsResult> {
+      return applySettingsPatch(patch);
     },
 
     createPool(input: CreatePoolInput): Promise<PoolPreset> {

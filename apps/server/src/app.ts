@@ -38,29 +38,34 @@ const RawModelScoreSchema = z.object({
   sourceUrl: z.string(),
 });
 
-const RawModelRecordSchema = z.object({
-  source: SyncSourceIdSchema,
-  sourceModelId: z.string().min(1),
-  rawName: z.string().min(1),
-  creator: z.string().min(1),
-  releaseDate: z.string().optional(),
-  isOpenWeights: z.boolean().optional(),
-  contextLength: z.number().finite().optional(),
-  maxOutputTokens: z.number().finite().optional(),
-  modalities: z.array(z.string()).optional(),
-  hfRepoId: z.string().optional(),
-  parameterCount: z.number().finite().optional(),
-  license: z.string().optional(),
-  pricing: RawPricingSchema.optional(),
-  scores: z.array(RawModelScoreSchema),
-});
+const HfImportRecordSchema = z
+  .object({
+    source: z.literal("huggingface"),
+    sourceModelId: z.string().trim().min(1),
+    rawName: z.string().trim().min(1),
+    creator: z.string().trim().min(1),
+    releaseDate: z.string().optional(),
+    isOpenWeights: z.boolean().optional(),
+    contextLength: z.number().finite().optional(),
+    maxOutputTokens: z.number().finite().optional(),
+    modalities: z.array(z.string()).optional(),
+    hfRepoId: z.string().trim().min(1).optional(),
+    parameterCount: z.number().finite().optional(),
+    license: z.string().optional(),
+    pricing: RawPricingSchema.optional(),
+    scores: z.array(RawModelScoreSchema),
+  })
+  .transform((record) => ({
+    ...record,
+    hfRepoId: record.hfRepoId ?? record.sourceModelId,
+  }));
 
 const SyncBodySchema = z.object({
   sourceId: SyncSourceIdSchema.optional(),
 });
 
 const HfImportBodySchema = z.object({
-  record: RawModelRecordSchema,
+  record: HfImportRecordSchema,
 });
 
 const CreatePoolBodySchema = z.object({
@@ -77,13 +82,24 @@ const UpdatePoolBodySchema = z.object({
   isActive: z.boolean().optional(),
 });
 
+const CustomModelSpecsBodySchema = CustomModelSpecsSchema.extend({
+  contextLength: z.number().finite().nonnegative().nullable().optional(),
+  maxOutputTokens: z.number().finite().nonnegative().nullable().optional(),
+  inputPricePer1M: z.number().finite().nonnegative().nullable().optional(),
+  outputPricePer1M: z.number().finite().nonnegative().nullable().optional(),
+});
+
 const UpsertCustomModelBodySchema = z.object({
-  id: z.string().min(1).optional(),
+  id: z
+    .string()
+    .trim()
+    .regex(/^custom\/[^\s/]+$/)
+    .optional(),
   name: z.string().trim().min(1),
   creator: z.string().trim().min(1),
   variant: z.string().nullable().optional(),
   isOpenWeights: z.boolean().optional(),
-  specs: CustomModelSpecsSchema.optional(),
+  specs: CustomModelSpecsBodySchema.optional(),
   createdAt: z.string().optional(),
 });
 
@@ -424,14 +440,10 @@ export function createApp(deps: AppDeps): Hono {
       return parsed.response;
     }
 
-    const before = await deps.userStateStore.read();
-    const prevKey = before.settings.aaApiKey?.trim() ?? "";
-    const nextKey = parsed.data.aaApiKey?.trim();
+    const { settings, aaApiKeyChanged } =
+      await deps.userStateStore.updateSettingsWithChange(parsed.data);
 
-    const settings: PublicSettings =
-      await deps.userStateStore.updateSettings(parsed.data);
-
-    if (parsed.data.aaApiKey !== undefined && nextKey !== prevKey) {
+    if (aaApiKeyChanged) {
       void deps.syncEngine.syncSource("artificial_analysis");
     }
 
