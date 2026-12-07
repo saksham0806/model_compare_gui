@@ -683,14 +683,196 @@ describe("ComparisonMatrix", () => {
     );
     expect(within(screen.getByTestId("cell-ctx-m1")).getByText("100.0")).toBeTruthy();
 
-    // Focus stays open when moving focus into tooltip link, closes when moving outside
+    // Focus stays open when moving focus into portaled tooltip link, closes when moving outside
     const sweM1 = screen.getByTestId("cell-swe-m1");
     const cellButton = within(sweM1).getByRole("button");
     fireEvent.focus(cellButton);
-    const link = within(sweM1).getByRole("link", { name: /livebench\.ai/i });
+    const tooltip = screen.getByRole("tooltip");
+    const link = within(tooltip).getByRole("link", { name: /livebench\.ai/i });
     fireEvent.blur(cellButton, { relatedTarget: link });
-    expect(within(sweM1).getByRole("tooltip")).toBeTruthy();
+    expect(screen.getByRole("tooltip")).toBeTruthy();
     fireEvent.blur(link, { relatedTarget: document.body });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("renders CC-BY / CC-BY-4.0 license labels and fallback attribution links when sourceUrl is omitted", () => {
+    const metrics: MetricDefinition[] = [
+      {
+        key: "gpqa",
+        label: "GPQA Diamond",
+        category: "reasoning",
+        unit: "%",
+        higherIsBetter: true,
+        scaleMax: 100,
+      },
+      {
+        key: "lb_code",
+        label: "LiveBench Coding",
+        category: "coding",
+        unit: "%",
+        higherIsBetter: true,
+        scaleMax: 100,
+      },
+    ];
+    const models = [
+      makeModel("m1", {
+        name: "M1",
+        metrics: {
+          gpqa: {
+            value: 72,
+            normalized: 72,
+            isInherited: false,
+            isOverridden: false,
+            observations: [
+              {
+                source: "epoch_ai",
+                rawValue: 72,
+                unit: "%",
+                evaluatedAt: "2026-03-01",
+                sourceUrl: null,
+                isUserOverride: false,
+              },
+            ],
+          },
+          lb_code: {
+            value: 68,
+            normalized: 68,
+            isInherited: false,
+            isOverridden: false,
+            observations: [
+              {
+                source: "livebench",
+                rawValue: 68,
+                unit: "%",
+                isUserOverride: false,
+              },
+            ],
+          },
+        },
+      }),
+    ];
+
+    render(
+      <ComparisonMatrix
+        models={models}
+        metrics={metrics}
+        baselineModelId={null}
+        showSparse={false}
+        normalizedMode={false}
+        onPatchScore={vi.fn()}
+      />,
+    );
+
+    fireEvent.mouseEnter(screen.getByTestId("cell-gpqa-m1"));
+    expect(screen.getByText("CC-BY")).toBeTruthy();
+    const epochLink = screen.getByRole("link", { name: /epoch\.ai/i });
+    expect(epochLink.getAttribute("href")).toBe("https://epoch.ai/benchmarks");
+    expect(epochLink.getAttribute("rel")).toContain("noreferrer");
+
+    fireEvent.mouseLeave(screen.getByTestId("cell-gpqa-m1"));
+    fireEvent.mouseEnter(screen.getByTestId("cell-lb_code-m1"));
+    expect(screen.getByText("CC-BY-4.0")).toBeTruthy();
+    const lbLink = screen.getByRole("link", { name: /livebench\.ai/i });
+    expect(lbLink.getAttribute("href")).toBe("https://livebench.ai");
+    expect(lbLink.getAttribute("rel")).toContain("noreferrer");
+  });
+
+  it("renders unavailable placeholder columns for an all-unavailable pool even when showSparse is false", () => {
+    const metrics: MetricDefinition[] = [
+      {
+        key: "swe",
+        label: "SWE-bench",
+        category: "coding",
+        unit: "%",
+        higherIsBetter: true,
+        scaleMax: 100,
+      },
+    ];
+
+    render(
+      <ComparisonMatrix
+        models={[]}
+        metrics={metrics}
+        baselineModelId={null}
+        showSparse={false}
+        normalizedMode={false}
+        unavailableModelIds={["offline-m1", "offline-m2"]}
+        onPatchScore={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.queryByText(/No metrics match your current filters/i),
+    ).toBeNull();
+    expect(screen.getByText("offline-m1")).toBeTruthy();
+    expect(screen.getByText("offline-m2")).toBeTruthy();
+    expect(
+      screen.getAllByText(/Unavailable \(source offline \/ missing key\)/i),
+    ).toHaveLength(2);
+    expect(screen.getByRole("table")).toBeTruthy();
+  });
+
+  it("portals ProvenanceTooltip outside the bounded overflow-auto table wrapper for sticky headers", () => {
+    const metrics: MetricDefinition[] = [
+      {
+        key: "swe",
+        label: "SWE-bench",
+        category: "coding",
+        unit: "%",
+        higherIsBetter: true,
+        scaleMax: 100,
+      },
+    ];
+    const models = [
+      makeModel("m1", {
+        name: "M1",
+        metrics: {
+          swe: {
+            value: 74,
+            normalized: 74,
+            isInherited: false,
+            isOverridden: false,
+            observations: [
+              {
+                source: "epoch_ai",
+                rawValue: 74,
+                unit: "%",
+                isUserOverride: false,
+              },
+            ],
+          },
+        },
+      }),
+    ];
+
+    render(
+      <ComparisonMatrix
+        models={models}
+        metrics={metrics}
+        baselineModelId={null}
+        showSparse={false}
+        normalizedMode={false}
+        onPatchScore={vi.fn()}
+      />,
+    );
+
+    const table = screen.getByRole("table");
+    const scrollWrapper = table.parentElement!;
+    expect(scrollWrapper.className).toContain("overflow-auto");
+    expect(scrollWrapper.className).toMatch(/max-h-/);
+
+    const cell = screen.getByTestId("cell-swe-m1");
+    fireEvent.mouseEnter(cell);
+
+    const tooltip = screen.getByRole("tooltip");
+    expect(scrollWrapper.contains(tooltip)).toBe(false);
+    expect(cell.contains(tooltip)).toBe(false);
+    expect(tooltip.className).toContain("fixed");
+
+    // Moving pointer from cell to portaled tooltip keeps tooltip open; leaving tooltip closes it
+    fireEvent.mouseLeave(cell, { relatedTarget: tooltip });
+    expect(screen.getByRole("tooltip")).toBeTruthy();
+    fireEvent.mouseLeave(tooltip, { relatedTarget: document.body });
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 });

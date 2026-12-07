@@ -16,7 +16,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getPoolSeriesColor } from "./PoolTray.js";
 import {
   formatCompactScore,
@@ -501,7 +501,7 @@ export function ComparisonMatrix({
             and provenance.
           </p>
         </div>
-      ) : positionedSections.length === 0 ? (
+      ) : models.length > 0 && positionedSections.length === 0 ? (
         <div className="px-6 py-10 text-center">
           <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
             No metrics match your current filters.
@@ -543,7 +543,7 @@ export function ComparisonMatrix({
           )}
         </div>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="max-h-[70vh] overflow-auto">
           <table className="w-full border-collapse text-left">
             <thead>
               <tr
@@ -678,30 +678,44 @@ export function ComparisonMatrix({
             </thead>
 
             <tbody>
-              {positionedSections.map((section) => (
-                <SectionGroup
-                  key={section.id}
-                  section={section}
-                  models={models}
-                  unavailableIds={unavailableIds}
-                  baselineModel={baselineModel}
-                  normalizedMode={effectiveNormalizedMode}
-                  totalVisibleRows={totalVisibleRows}
-                  activeTooltipCell={activeTooltipCell}
-                  onToggleSection={() => toggleSection(section.id)}
-                  onOpenTooltip={(metricKey, modelId) =>
-                    setActiveTooltipCell({ metricKey, modelId })
-                  }
-                  onCloseTooltip={(metricKey, modelId) =>
-                    setActiveTooltipCell((prev) =>
-                      prev?.metricKey === metricKey && prev.modelId === modelId
-                        ? null
-                        : prev,
-                    )
-                  }
-                  onPatchScore={onPatchScore}
-                />
-              ))}
+              {positionedSections.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={1 + models.length + unavailableIds.length}
+                    className="px-4 py-6 text-center text-xs"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    All staged pool models are currently unavailable. Restore
+                    offline sources or API keys, or enable &ldquo;Show sparse
+                    metrics&rdquo; to inspect metric definitions.
+                  </td>
+                </tr>
+              ) : (
+                positionedSections.map((section) => (
+                  <SectionGroup
+                    key={section.id}
+                    section={section}
+                    models={models}
+                    unavailableIds={unavailableIds}
+                    baselineModel={baselineModel}
+                    normalizedMode={effectiveNormalizedMode}
+                    totalVisibleRows={totalVisibleRows}
+                    activeTooltipCell={activeTooltipCell}
+                    onToggleSection={() => toggleSection(section.id)}
+                    onOpenTooltip={(metricKey, modelId) =>
+                      setActiveTooltipCell({ metricKey, modelId })
+                    }
+                    onCloseTooltip={(metricKey, modelId) =>
+                      setActiveTooltipCell((prev) =>
+                        prev?.metricKey === metricKey && prev.modelId === modelId
+                          ? null
+                          : prev,
+                      )
+                    }
+                    onPatchScore={onPatchScore}
+                  />
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -1101,6 +1115,19 @@ function MatrixDataCell({
   onCloseTooltip,
   onPatchScore,
 }: MatrixDataCellProps) {
+  const cellRef = useRef<HTMLTableCellElement>(null);
+  const tooltipRef = useRef<HTMLDivElement>(null);
+  const tooltipId = `provenance-tooltip-${metric.key}-${model.id}`;
+
+  const isTargetInsideAnchorOrTooltip = (target: EventTarget | null) => {
+    if (typeof Node === "undefined" || !(target instanceof Node)) {
+      return false;
+    }
+    return Boolean(
+      cellRef.current?.contains(target) || tooltipRef.current?.contains(target),
+    );
+  };
+
   const cell = model.metrics[metric.key];
   const displayValue = getDisplayValue(cell, normalizedMode);
   const delta =
@@ -1115,13 +1142,18 @@ function MatrixDataCell({
 
   return (
     <td
+      ref={cellRef}
       data-testid={`cell-${metric.key}-${model.id}`}
       data-winner={isWinner ? "true" : "false"}
       onMouseEnter={onOpenTooltip}
-      onMouseLeave={onCloseTooltip}
+      onMouseLeave={(event) => {
+        if (!isTargetInsideAnchorOrTooltip(event.relatedTarget)) {
+          onCloseTooltip();
+        }
+      }}
       onFocus={onOpenTooltip}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+        if (!isTargetInsideAnchorOrTooltip(event.relatedTarget)) {
           onCloseTooltip();
         }
       }}
@@ -1138,6 +1170,7 @@ function MatrixDataCell({
       <button
         type="button"
         onClick={onPatchScore}
+        aria-describedby={isTooltipOpen ? tooltipId : undefined}
         aria-label={`Edit ${metric.label} score for ${model.name}`}
         className="group/cell flex w-full flex-col items-start gap-1 rounded px-1 py-0.5 text-left transition-colors hover:bg-[var(--bg-surface-hover)] focus:outline-2 focus:outline-[var(--accent-sky)]"
       >
@@ -1225,11 +1258,25 @@ function MatrixDataCell({
 
       {isTooltipOpen && (
         <ProvenanceTooltip
+          id={tooltipId}
           modelName={model.name}
           metric={metric}
           cell={cell}
+          anchorRef={cellRef}
+          tooltipRef={tooltipRef}
           align={tooltipAlign}
           placement={tooltipPlacement}
+          onMouseEnter={onOpenTooltip}
+          onMouseLeave={(event) => {
+            if (!isTargetInsideAnchorOrTooltip(event.relatedTarget)) {
+              onCloseTooltip();
+            }
+          }}
+          onBlur={(event) => {
+            if (!isTargetInsideAnchorOrTooltip(event.relatedTarget)) {
+              onCloseTooltip();
+            }
+          }}
         />
       )}
     </td>

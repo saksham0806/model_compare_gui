@@ -6,15 +6,52 @@ import type {
   SyncSourceId,
 } from "@model-compare/shared";
 import { ExternalLink, GitBranch, Pencil, ShieldAlert } from "lucide-react";
+import {
+  type CSSProperties,
+  type FocusEvent,
+  type RefObject,
+  useEffect,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
 
-const SOURCE_LABELS: Record<SyncSourceId, string> = {
-  openrouter: "OpenRouter",
-  models_dev: "Models.dev",
-  epoch_ai: "Epoch AI",
-  livebench: "LiveBench",
-  huggingface: "Hugging Face",
-  artificial_analysis: "Artificial Analysis",
-  user_custom: "User Override",
+interface SourceMetadata {
+  label: string;
+  license?: string;
+  fallbackUrl?: string;
+}
+
+const SOURCE_METADATA: Record<SyncSourceId, SourceMetadata> = {
+  openrouter: {
+    label: "OpenRouter",
+    fallbackUrl: "https://openrouter.ai",
+  },
+  models_dev: {
+    label: "Models.dev",
+    fallbackUrl: "https://models.dev",
+  },
+  epoch_ai: {
+    label: "Epoch AI",
+    license: "CC-BY",
+    fallbackUrl: "https://epoch.ai/benchmarks",
+  },
+  livebench: {
+    label: "LiveBench",
+    license: "CC-BY-4.0",
+    fallbackUrl: "https://livebench.ai",
+  },
+  huggingface: {
+    label: "Hugging Face",
+    fallbackUrl:
+      "https://huggingface.co/spaces/open-llm-leaderboard/open_llm_leaderboard",
+  },
+  artificial_analysis: {
+    label: "Artificial Analysis",
+    fallbackUrl: "https://artificialanalysis.ai",
+  },
+  user_custom: {
+    label: "User Override",
+  },
 };
 
 const UNIT_SHORT_LABELS: Record<MetricUnit, string> = {
@@ -127,12 +164,68 @@ function parseSafeExternalUrl(rawUrl: string): {
   }
 }
 
+function computeFixedPosition(
+  anchorEl: HTMLElement | null | undefined,
+  align: "left" | "right",
+  preferredPlacement: "bottom" | "top",
+): { style: CSSProperties; resolvedPlacement: "bottom" | "top" } {
+  if (!anchorEl || typeof window === "undefined") {
+    return {
+      style: { top: 8, left: 8 },
+      resolvedPlacement: preferredPlacement,
+    };
+  }
+
+  const rect = anchorEl.getBoundingClientRect();
+  const viewportWidth = window.innerWidth || 1024;
+  const viewportHeight = window.innerHeight || 768;
+  const tooltipWidth = 288;
+  const estimatedHeight = 240;
+
+  let left = align === "right" ? rect.right - tooltipWidth : rect.left;
+  left = Math.max(
+    8,
+    Math.min(left, Math.max(8, viewportWidth - tooltipWidth - 8)),
+  );
+
+  const spaceBelow = viewportHeight - rect.bottom;
+  const spaceAbove = rect.top;
+  const placeTop =
+    preferredPlacement === "top"
+      ? spaceAbove >= estimatedHeight || spaceAbove > spaceBelow
+      : spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
+
+  if (placeTop) {
+    return {
+      style: {
+        left,
+        bottom: Math.max(8, viewportHeight - rect.top),
+      },
+      resolvedPlacement: "top",
+    };
+  }
+
+  return {
+    style: {
+      left,
+      top: Math.max(0, Math.min(rect.bottom, Math.max(0, viewportHeight - 60))),
+    },
+    resolvedPlacement: "bottom",
+  };
+}
+
 export interface ProvenanceTooltipProps {
+  id?: string;
   modelName: string;
   metric: MetricDefinition;
   cell: MetricCell | undefined;
+  anchorRef?: RefObject<HTMLElement | null>;
+  tooltipRef?: RefObject<HTMLDivElement | null>;
   align?: "left" | "right";
   placement?: "bottom" | "top";
+  onMouseEnter?: () => void;
+  onMouseLeave?: (event: React.MouseEvent<HTMLDivElement>) => void;
+  onBlur?: (event: FocusEvent<HTMLDivElement>) => void;
 }
 
 function ObservationItem({
@@ -140,10 +233,16 @@ function ObservationItem({
 }: {
   observation: ScoreObservation;
 }) {
-  const sourceTitle = SOURCE_LABELS[observation.source] ?? observation.source;
-  const safeLink = observation.sourceUrl
+  const sourceMeta = SOURCE_METADATA[observation.source];
+  const sourceTitle = sourceMeta?.label ?? observation.source;
+  const license = sourceMeta?.license;
+  const explicitLink = observation.sourceUrl
     ? parseSafeExternalUrl(observation.sourceUrl)
     : null;
+  const fallbackLink = sourceMeta?.fallbackUrl
+    ? parseSafeExternalUrl(sourceMeta.fallbackUrl)
+    : null;
+  const safeLink = explicitLink ?? fallbackLink;
 
   return (
     <li
@@ -154,7 +253,7 @@ function ObservationItem({
       }}
     >
       <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
           <span
             className="truncate text-[11px] font-semibold"
             style={{ color: "var(--text-primary)" }}
@@ -170,6 +269,17 @@ function ObservationItem({
           >
             {observation.source}
           </span>
+          {license && (
+            <span
+              className="rounded px-1 py-0.5 text-[9px] font-medium"
+              style={{
+                backgroundColor: "var(--accent-emerald-soft)",
+                color: "var(--accent-emerald)",
+              }}
+            >
+              {license}
+            </span>
+          )}
           {observation.isUserOverride && (
             <span
               className="rounded px-1 py-0.5 text-[10px] font-medium"
@@ -230,17 +340,43 @@ function ObservationItem({
 }
 
 /**
- * Floating provenance popover displaying source attribution links,
- * raw evaluation score + unit, evaluation dates, multi-host price range,
- * and inheritance or user-override notes for a matrix cell.
+ * Portaled fixed-position provenance popover displaying source attribution links,
+ * license badges (CC-BY / CC-BY-4.0), raw evaluation score + unit, evaluation dates,
+ * multi-host price range, and inheritance or user-override notes for a matrix cell.
  */
 export function ProvenanceTooltip({
+  id,
   modelName,
   metric,
   cell,
+  anchorRef,
+  tooltipRef,
   align = "left",
   placement = "bottom",
+  onMouseEnter,
+  onMouseLeave,
+  onBlur,
 }: ProvenanceTooltipProps) {
+  const [position, setPosition] = useState(() =>
+    computeFixedPosition(anchorRef?.current, align, placement),
+  );
+
+  useEffect(() => {
+    const updatePosition = () => {
+      setPosition(computeFixedPosition(anchorRef?.current, align, placement));
+    };
+    updatePosition();
+    if (typeof window === "undefined") {
+      return;
+    }
+    window.addEventListener("scroll", updatePosition, true);
+    window.addEventListener("resize", updatePosition);
+    return () => {
+      window.removeEventListener("scroll", updatePosition, true);
+      window.removeEventListener("resize", updatePosition);
+    };
+  }, [anchorRef, align, placement]);
+
   const observations = cell?.observations ?? [];
   const hasRawValue =
     cell !== undefined && cell.value !== null && Number.isFinite(cell.value);
@@ -254,15 +390,18 @@ export function ProvenanceTooltip({
   );
   const hasOverrideObs = observations.some((obs) => obs.isUserOverride);
 
-  const positionClasses = [
-    align === "right" ? "right-0" : "left-0",
-    placement === "top" ? "bottom-full pb-1.5" : "top-full pt-1.5",
-  ].join(" ");
-
-  return (
+  const content = (
     <div
+      id={id}
+      ref={tooltipRef}
       role="tooltip"
-      className={`absolute z-40 w-72 ${positionClasses}`}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      onBlur={onBlur}
+      style={position.style}
+      className={`fixed z-50 w-72 ${
+        position.resolvedPlacement === "top" ? "pb-1.5" : "pt-1.5"
+      }`}
     >
       <div
         className="rounded-lg border p-2.5 shadow-xl"
@@ -427,4 +566,9 @@ export function ProvenanceTooltip({
       </div>
     </div>
   );
+
+  if (typeof document === "undefined") {
+    return content;
+  }
+  return createPortal(content, document.body);
 }
