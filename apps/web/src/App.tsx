@@ -297,6 +297,7 @@ export function App() {
                 showSparse={workbench.showSparse}
                 normalizedMode={normalizedMode}
                 unavailableModelIds={unavailableModelIds}
+                colorByModelId={colorByModelId}
                 onToggleSparse={workbench.setShowSparse}
                 onToggleNormalized={setNormalizedMode}
                 onPatchScore={(modelId, metricKey) =>

@@ -32,6 +32,7 @@ export interface ComparisonMatrixProps {
   showSparse: boolean;
   normalizedMode: boolean;
   unavailableModelIds?: readonly string[];
+  colorByModelId?: ReadonlyMap<string, string>;
   onToggleSparse?: (show: boolean) => void;
   onToggleNormalized?: (normalized: boolean) => void;
   onPatchScore: (modelId: string, metricKey: string) => void;
@@ -250,6 +251,7 @@ export function ComparisonMatrix({
   showSparse,
   normalizedMode,
   unavailableModelIds = [],
+  colorByModelId,
   onToggleSparse,
   onToggleNormalized,
   onPatchScore,
@@ -571,7 +573,8 @@ export function ComparisonMatrix({
                 </th>
 
                 {models.map((model, index) => {
-                  const seriesColor = getPoolSeriesColor(index);
+                  const seriesColor =
+                    colorByModelId?.get(model.id) ?? getPoolSeriesColor(index);
                   const isBaseline = baselineModel?.id === model.id;
                   return (
                     <th

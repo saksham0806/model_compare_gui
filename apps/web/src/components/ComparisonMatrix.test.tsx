@@ -875,4 +875,55 @@ describe("ComparisonMatrix", () => {
     fireEvent.mouseLeave(tooltip, { relatedTarget: document.body });
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
+
+  it("aligns column header series color dots with colorByModelId when unavailable pool IDs precede resolved models", () => {
+    const metrics: MetricDefinition[] = [
+      {
+        key: "swe",
+        label: "SWE-bench",
+        category: "coding",
+        unit: "%",
+        higherIsBetter: true,
+        scaleMax: 100,
+      },
+    ];
+    const models = [
+      makeModel("m1", { name: "Model Alpha" }),
+      makeModel("m2", { name: "Model Beta" }),
+    ];
+    const colorByModelId = new Map<string, string>([
+      ["offline-0", "#38bdf8"],
+      ["m1", "#10b981"],
+      ["m2", "#f59e0b"],
+    ]);
+
+    render(
+      <ComparisonMatrix
+        models={models}
+        metrics={metrics}
+        baselineModelId={null}
+        showSparse={true}
+        normalizedMode={false}
+        unavailableModelIds={["offline-0"]}
+        colorByModelId={colorByModelId}
+        onPatchScore={vi.fn()}
+      />,
+    );
+
+    const alphaHeader = screen.getByRole("columnheader", {
+      name: /Model Alpha/i,
+    });
+    const betaHeader = screen.getByRole("columnheader", {
+      name: /Model Beta/i,
+    });
+    const alphaDot = alphaHeader.querySelector(
+      "span.rounded-full",
+    ) as HTMLElement;
+    const betaDot = betaHeader.querySelector(
+      "span.rounded-full",
+    ) as HTMLElement;
+
+    expect(alphaDot.style.backgroundColor).toBe("rgb(16, 185, 129)");
+    expect(betaDot.style.backgroundColor).toBe("rgb(245, 158, 11)");
+  });
 });

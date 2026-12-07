@@ -624,5 +624,80 @@ describe("benchmark connectors", () => {
       );
       expect(callCount).toBeLessThan(3);
     });
+
+    it("throws on Hugging Face payload.error even when rows array is present across parse, slice, search, and by-id fetches", async () => {
+      expect(() =>
+        parseHuggingFaceRows({ error: "Upstream rate limit", rows: [] }),
+      ).toThrow(/Upstream rate limit/);
+
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({ error: "Slice filter rebuilding", rows: [] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({ error: "Pinned lookup locked", rows: [] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({ error: "Search temporarily unavailable", rows: [] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+
+      await expect(fetchHuggingFaceTopSlice(100)).rejects.toThrow(
+        /Slice filter rebuilding/,
+      );
+      await expect(
+        fetchHuggingFaceByIds(["Qwen/Qwen2.5-72B-Instruct"]),
+      ).rejects.toThrow(/Pinned lookup locked/);
+      await expect(searchHuggingFace("qwen")).rejects.toThrow(
+        /Search temporarily unavailable/,
+      );
+    });
+
+    it("requests HF_PAGE_SIZE (100) in fetchHuggingFaceByIds so small pinned batches with >4 precision runs are not truncated", async () => {
+      const makeRunRow = (precision: string, weightType: string, avg: number) => ({
+        row: {
+          fullname: "acme/MultiRun-7B",
+          Precision: precision,
+          "Weight type": weightType,
+          Type: "💬 chat models",
+          "MMLU-PRO": avg,
+          Average: avg,
+        },
+      });
+      const allRuns = [
+        makeRunRow("4bit", "Delta", 20),
+        makeRunRow("8bit", "Delta", 25),
+        makeRunRow("float16", "Original", 30),
+        makeRunRow("float32", "Original", 35),
+        makeRunRow("bfloat16", "Original", 45),
+      ];
+
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (input) => {
+          const url = new URL(String(input));
+          const requestedLength = Number(url.searchParams.get("length") ?? 0);
+          return new Response(
+            JSON.stringify({ rows: allRuns.slice(0, requestedLength) }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        });
+
+      const records = await fetchHuggingFaceByIds(["acme/MultiRun-7B"]);
+      const requestedUrl = new URL(String(fetchSpy.mock.calls[0][0]));
+      expect(requestedUrl.searchParams.get("length")).toBe("100");
+      expect(records).toHaveLength(1);
+      expect(
+        records[0].scores.find((s) => s.metricKey === "hf_average")?.value,
+      ).toBe(45);
+    });
   });
 });

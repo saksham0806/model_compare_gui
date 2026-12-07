@@ -885,4 +885,121 @@ describe("useWorkbenchState", () => {
         ?.state,
     ).toBe("pending");
   });
+
+  it("reconciles startup snapshot skew when getCatalog resolves syncing with partial models while concurrent getSyncStatus resolves ready", async () => {
+    let catalogCalls = 0;
+    const syncingStatuses: SyncSourceStatus[] = [
+      makeStatus("openrouter", "ready"),
+      makeStatus("models_dev", "syncing"),
+      makeStatus("epoch_ai", "ready"),
+      makeStatus("livebench", "ready"),
+      makeStatus("huggingface", "ready"),
+      makeStatus("artificial_analysis", "pending"),
+    ];
+    const settledStatuses: SyncSourceStatus[] = [
+      makeStatus("openrouter", "ready"),
+      makeStatus("models_dev", "ready"),
+      makeStatus("epoch_ai", "ready"),
+      makeStatus("livebench", "ready"),
+      makeStatus("huggingface", "ready"),
+      makeStatus("artificial_analysis", "pending"),
+    ];
+
+    const model1: CanonicalModel = {
+      id: "m1",
+      familyId: "m1",
+      name: "Claude 4.5",
+      creator: "Anthropic",
+      variant: null,
+      isOpenWeights: false,
+      isCustom: false,
+      metrics: {},
+    };
+    const model2: CanonicalModel = {
+      id: "m2",
+      familyId: "m2",
+      name: "GPT-5",
+      creator: "OpenAI",
+      variant: null,
+      isOpenWeights: false,
+      isCustom: false,
+      metrics: {},
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/sync/status") {
+        // Concurrent getSyncStatus sees the already-settled ready state
+        return new Response(JSON.stringify({ syncSources: settledStatuses }), {
+          status: 200,
+        });
+      }
+      if (url === "/api/settings") {
+        return new Response(
+          JSON.stringify({
+            theme: "dark",
+            defaultShowSparse: false,
+            hasAaApiKey: false,
+            aaApiKeyMasked: null,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/pools") {
+        return new Response(
+          JSON.stringify({
+            pools: [
+              {
+                id: "pool-1",
+                name: "Saved",
+                modelIds: ["m1", "m2"],
+                baselineModelId: null,
+                isActive: true,
+                createdAt: "2026-12-06T00:00:00Z",
+                updatedAt: "2026-12-06T00:00:00Z",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/models") {
+        catalogCalls += 1;
+        if (catalogCalls === 1) {
+          return new Response(
+            JSON.stringify({
+              models: [model1],
+              metrics: [],
+              syncSources: syncingStatuses,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            models: [model1, model2],
+            metrics: [],
+            syncSources: settledStatuses,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ error: `Unexpected ${url}` }), {
+        status: 404,
+      });
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { result } = renderHook(() => useWorkbenchState({ pollIntervalMs: 25 }));
+
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.isSyncing).toBe(false);
+      expect(result.current.models).toHaveLength(2);
+    });
+
+    expect(catalogCalls).toBe(2);
+    expect(result.current.models.map((m) => m.id)).toEqual(["m1", "m2"]);
+  });
 });

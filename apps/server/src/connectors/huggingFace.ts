@@ -146,32 +146,25 @@ function extractRowObjects(payload: unknown): Array<Record<string, unknown>> {
         typeof item === "object" && item !== null,
     );
   }
-  if (
-    typeof payload === "object" &&
-    payload !== null &&
-    Array.isArray((payload as { rows?: unknown }).rows)
-  ) {
-    const items = (payload as { rows: unknown[] }).rows;
-    return items
-      .map((entry) => {
-        if (typeof entry !== "object" || entry === null) {
-          return undefined;
-        }
-        const wrapped = (entry as { row?: unknown }).row;
-        return typeof wrapped === "object" && wrapped !== null
-          ? (wrapped as Record<string, unknown>)
-          : (entry as Record<string, unknown>);
-      })
-      .filter((item): item is Record<string, unknown> => item !== undefined);
-  }
-  if (
-    typeof payload === "object" &&
-    payload !== null &&
-    typeof (payload as { error?: unknown }).error === "string"
-  ) {
-    throw new Error(
-      `Hugging Face Datasets Server error: ${(payload as { error: string }).error}`,
-    );
+  if (typeof payload === "object" && payload !== null) {
+    const error = (payload as { error?: unknown }).error;
+    if (typeof error === "string") {
+      throw new Error(`Hugging Face Datasets Server error: ${error}`);
+    }
+    if (Array.isArray((payload as { rows?: unknown }).rows)) {
+      const items = (payload as { rows: unknown[] }).rows;
+      return items
+        .map((entry) => {
+          if (typeof entry !== "object" || entry === null) {
+            return undefined;
+          }
+          const wrapped = (entry as { row?: unknown }).row;
+          return typeof wrapped === "object" && wrapped !== null
+            ? (wrapped as Record<string, unknown>)
+            : (entry as Record<string, unknown>);
+        })
+        .filter((item): item is Record<string, unknown> => item !== undefined);
+    }
   }
   throw new Error(
     "Invalid Hugging Face Datasets Server payload: expected { rows: [] }",
@@ -263,6 +256,7 @@ export function parseHuggingFaceRows(payload: unknown): RawModelRecord[] {
 interface HfPaginatedResponse {
   rows?: unknown[];
   num_rows_total?: number;
+  error?: unknown;
 }
 
 /**
@@ -278,7 +272,7 @@ export async function fetchHuggingFaceTopSlice(
   }
 
   const budget = createTimeoutBudget(timeoutMs);
-  const rawRows: unknown[] = [];
+  const rawRows: Array<Record<string, unknown>> = [];
   for (let offset = 0; offset < limit; offset += HF_PAGE_SIZE) {
     const length = Math.min(HF_PAGE_SIZE, limit - offset);
     const url = buildDatasetsServerUrl("filter", {
@@ -291,7 +285,7 @@ export async function fetchHuggingFaceTopSlice(
       { headers: { Accept: "application/json" } },
       budget,
     );
-    const pageRows = Array.isArray(payload.rows) ? payload.rows : [];
+    const pageRows = extractRowObjects(payload);
     rawRows.push(...pageRows);
 
     if (pageRows.length < length) {
@@ -305,7 +299,7 @@ export async function fetchHuggingFaceTopSlice(
     }
   }
 
-  return parseHuggingFaceRows({ rows: rawRows });
+  return parseHuggingFaceRows(rawRows);
 }
 
 /**
@@ -323,7 +317,7 @@ export async function fetchHuggingFaceByIds(
   }
 
   const budget = createTimeoutBudget(timeoutMs);
-  const rawRows: unknown[] = [];
+  const rawRows: Array<Record<string, unknown>> = [];
   for (let i = 0; i < uniqueIds.length; i += HF_FILTER_BATCH_SIZE) {
     const batch = uniqueIds.slice(i, i + HF_FILTER_BATCH_SIZE);
     const whereClause = batch
@@ -332,19 +326,17 @@ export async function fetchHuggingFaceByIds(
     const url = buildDatasetsServerUrl("filter", {
       where: whereClause,
       offset: 0,
-      length: Math.min(HF_PAGE_SIZE, batch.length * 4),
+      length: HF_PAGE_SIZE,
     });
     const payload = await fetchJsonWithTimeout<HfPaginatedResponse>(
       url,
       { headers: { Accept: "application/json" } },
       budget,
     );
-    if (Array.isArray(payload.rows)) {
-      rawRows.push(...payload.rows);
-    }
+    rawRows.push(...extractRowObjects(payload));
   }
 
-  return parseHuggingFaceRows({ rows: rawRows });
+  return parseHuggingFaceRows(rawRows);
 }
 
 /**

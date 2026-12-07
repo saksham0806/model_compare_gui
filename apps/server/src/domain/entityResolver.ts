@@ -28,9 +28,9 @@ const CREATOR_INFERENCE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
   [/\bclaude\b/i, "Anthropic"],
   [/(?:^|\/|\s|-)(?:gpt|chatgpt|o[134](?:$|[-_\s]))/i, "OpenAI"],
   [/\b(?:gemini|gemma|learnlm)\b/i, "Google"],
-  [/\bllama\b/i, "Meta"],
   [/\bdeepseek\b/i, "DeepSeek"],
   [/\b(?:qwen|qwq)\b/i, "Qwen"],
+  [/\bllama\b/i, "Meta"],
   [
     /\b(?:mistral|mixtral|codestral|pixtral|ministral|devstral|magistral)\b/i,
     "Mistral",

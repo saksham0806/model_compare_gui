@@ -225,13 +225,9 @@ export function useWorkbenchState(
       if (catalogRes.status === "fulfilled") {
         setModels(catalogRes.value.models);
         setMetrics(catalogRes.value.metrics);
+        setSyncSources(catalogRes.value.syncSources);
         lastCatalogSignatureRef.current = buildSourceSyncSignature(
           catalogRes.value.syncSources,
-        );
-        setSyncSources(
-          statusRes.status === "fulfilled"
-            ? statusRes.value
-            : catalogRes.value.syncSources,
         );
       } else if (statusRes.status === "fulfilled") {
         setSyncSources(statusRes.value);

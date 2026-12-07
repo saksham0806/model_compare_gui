@@ -765,4 +765,50 @@ describe("resolveCatalog", () => {
     expect(opus55).toHaveLength(2);
     expect(opus55.map((m) => m.variant).sort()).toEqual(["max", "xhigh"]);
   });
+
+  it("infers DeepSeek rather than Meta for unknown-creator deepseek-r1-distill-llama models", () => {
+    const { models } = resolveCatalog(
+      [
+        {
+          source: "livebench",
+          sourceModelId: "deepseek-r1-distill-llama-70b",
+          rawName: "DeepSeek-R1-Distill-Llama-70B",
+          creator: "Unknown",
+          scores: [
+            {
+              metricKey: "livebench_math",
+              value: 74.2,
+              unit: "%",
+              sourceUrl: "https://livebench.ai",
+            },
+          ],
+        },
+        {
+          source: "livebench",
+          sourceModelId: "llama-3.3-70b-instruct",
+          rawName: "Llama-3.3-70B-Instruct",
+          creator: "Unknown",
+          scores: [
+            {
+              metricKey: "livebench_math",
+              value: 60.1,
+              unit: "%",
+              sourceUrl: "https://livebench.ai",
+            },
+          ],
+        },
+      ],
+      [],
+      [],
+    );
+
+    const distill = models.find((m) =>
+      m.name.toLowerCase().includes("distill-llama"),
+    );
+    const llama = models.find((m) =>
+      m.name.toLowerCase().includes("llama-3.3"),
+    );
+    expect(distill?.creator).toBe("DeepSeek");
+    expect(llama?.creator).toBe("Meta");
+  });
 });

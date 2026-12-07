@@ -167,6 +167,48 @@ describe("catalog connectors", () => {
     expect(freeTrial?.pricing).toBeUndefined();
   });
 
+  it("attributes unprefixed DeepSeek-R1-Distill-Llama and Qwen models without canonical_model_id to DeepSeek/Qwen rather than Meta", () => {
+    const records = parseModelsDevPayload({
+      groq: {
+        name: "Groq",
+        models: {
+          "deepseek-r1-distill-llama-70b": {
+            name: "DeepSeek R1 Distill Llama 70B",
+            open_weights: true,
+            cost: { input: 0.75, output: 0.99 },
+            limit: { context: 131072, output: 8192 },
+          },
+          "deepseek-r1-distill-qwen-32b": {
+            name: "DeepSeek R1 Distill Qwen 32B",
+            open_weights: true,
+            cost: { input: 0.5, output: 0.8 },
+            limit: { context: 131072, output: 8192 },
+          },
+          "llama-3.3-70b-versatile": {
+            name: "Llama 3.3 70B Versatile",
+            open_weights: true,
+            cost: { input: 0.59, output: 0.79 },
+            limit: { context: 131072, output: 8192 },
+          },
+        },
+      },
+    });
+
+    const distillLlama = records.find(
+      (r) => r.sourceModelId === "groq/deepseek-r1-distill-llama-70b",
+    );
+    const distillQwen = records.find(
+      (r) => r.sourceModelId === "groq/deepseek-r1-distill-qwen-32b",
+    );
+    const llama33 = records.find(
+      (r) => r.sourceModelId === "groq/llama-3.3-70b-versatile",
+    );
+
+    expect(distillLlama?.creator).toBe("DeepSeek");
+    expect(distillQwen?.creator).toBe("DeepSeek");
+    expect(llama33?.creator).toBe("Meta");
+  });
+
   it("ignores blank string pricing fields on OpenRouter rather than coercing to zero", () => {
     const records = parseOpenRouterPayload({
       data: [
