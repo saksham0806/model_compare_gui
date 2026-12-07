@@ -150,18 +150,28 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     }
   }
 
-  async function executeArtificialAnalysis(
+  async function readAaKeySafely(
     readUserState: () => Promise<UserState>,
-  ): Promise<void> {
-    let apiKey: string | undefined;
+  ): Promise<{ state: UserState; apiKey: string | undefined } | null> {
     try {
       const userState = await readUserState();
-      apiKey = userState.settings.aaApiKey?.trim() || undefined;
+      const apiKey = userState.settings.aaApiKey?.trim() || undefined;
+      return { state: userState, apiKey };
     } catch (error) {
       lastAaAttempt = { key: undefined, readFailed: true };
       catalog.setSourceError("artificial_analysis", formatErrorMessage(error));
+      return null;
+    }
+  }
+
+  async function executeArtificialAnalysis(
+    readUserState: () => Promise<UserState>,
+  ): Promise<void> {
+    const resolved = await readAaKeySafely(readUserState);
+    if (!resolved) {
       return;
     }
+    const { apiKey } = resolved;
 
     lastAaAttempt = { key: apiKey, readFailed: false };
 
@@ -197,10 +207,14 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
         sourceId,
         existing.then(async () => {
           const priorAttempt = lastAaAttempt;
-          const latestState = await deps.userStateStore.read();
-          const latestKey = latestState.settings.aaApiKey?.trim() || undefined;
-          if (priorAttempt.readFailed || latestKey !== priorAttempt.key) {
-            await executeArtificialAnalysis(async () => latestState);
+          const resolved = await readAaKeySafely(() =>
+            deps.userStateStore.read(),
+          );
+          if (!resolved) {
+            return;
+          }
+          if (priorAttempt.readFailed || resolved.apiKey !== priorAttempt.key) {
+            await executeArtificialAnalysis(async () => resolved.state);
           }
         }),
       );

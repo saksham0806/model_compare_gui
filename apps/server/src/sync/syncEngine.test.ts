@@ -729,4 +729,49 @@ describe("SyncEngine", () => {
     expect(base?.metrics.ifeval.value).toBe(71);
     expect(base?.metrics.ifeval.observations).toHaveLength(1);
   });
+
+  it("isolates userStateStore.read() failures during chained AA sync instead of rejecting", async () => {
+    let resolveFirstAa!: (records: RawModelRecord[]) => void;
+    const fetchAa = vi
+      .fn<(apiKey: string) => Promise<RawModelRecord[]>>()
+      .mockReturnValueOnce(
+        new Promise<RawModelRecord[]>((resolve) => {
+          resolveFirstAa = resolve;
+        }),
+      );
+    const read = vi
+      .fn<() => Promise<UserState>>()
+      .mockResolvedValueOnce(
+        makeState({
+          settings: {
+            theme: "dark",
+            defaultShowSparse: false,
+            aaApiKey: "aa_first_key_1234",
+          },
+        }),
+      )
+      .mockRejectedValueOnce(new Error("Corrupt user-state.json"));
+
+    const engine = createSyncEngine({
+      connectors: makeConnectors({ artificial_analysis: fetchAa }),
+      fetchPinnedHf: vi.fn().mockResolvedValue([]),
+      userStateStore: { read },
+    });
+
+    const aa1 = engine.syncSource("artificial_analysis");
+    await Promise.resolve();
+    const aa2 = engine.syncSource("artificial_analysis");
+
+    resolveFirstAa([]);
+    await expect(Promise.all([aa1, aa2])).resolves.toEqual([
+      undefined,
+      undefined,
+    ]);
+
+    const aaStatus = engine
+      .getStatus()
+      .find((s) => s.id === "artificial_analysis");
+    expect(aaStatus?.state).toBe("error");
+    expect(aaStatus?.error).toContain("Corrupt user-state.json");
+  });
 });
