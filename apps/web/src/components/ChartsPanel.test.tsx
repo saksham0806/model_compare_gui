@@ -5,6 +5,7 @@ import type {
   SyncSourceStatus,
 } from "@model-compare/shared";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import * as echarts from "echarts";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildGroupedBarOption,
@@ -367,6 +368,134 @@ describe("ChartsPanel builders", () => {
     fireEvent.click(m1Chip);
     expect(m1Chip.getAttribute("aria-pressed")).toBe("false");
     getContextSpy.mockRestore();
+  });
+
+  it("resizes SVG chart containers dynamically when ResizeObserver fires without freezing initial width", () => {
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(null);
+
+    let mockWidth = 720;
+    const mockHeight = 340;
+    const widthDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "clientWidth",
+    );
+    const heightDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "clientHeight",
+    );
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get: () => mockWidth,
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get: () => mockHeight,
+    });
+
+    const originalResizeObserver = globalThis.ResizeObserver;
+    const observerCallbacks = new Map<Element, ResizeObserverCallback>();
+    class MockResizeObserver {
+      private readonly cb: ResizeObserverCallback;
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb;
+      }
+      observe(target: Element) {
+        observerCallbacks.set(target, this.cb);
+      }
+      unobserve(target: Element) {
+        observerCallbacks.delete(target);
+      }
+      disconnect() {
+        observerCallbacks.clear();
+      }
+    }
+    vi.stubGlobal("ResizeObserver", MockResizeObserver);
+
+    try {
+      const metrics: MetricDefinition[] = [
+        {
+          key: "swe",
+          label: "SWE",
+          category: "coding",
+          unit: "%",
+          higherIsBetter: true,
+          scaleMax: 100,
+        },
+        {
+          key: "gpqa",
+          label: "GPQA",
+          category: "reasoning",
+          unit: "%",
+          higherIsBetter: true,
+          scaleMax: 100,
+        },
+      ];
+      const models: CanonicalModel[] = [
+        makeModel("m1", "M1", {
+          swe: makeCell(70, 70),
+          gpqa: makeCell(80, 80),
+        }),
+        makeModel("m2", "M2", {
+          swe: makeCell(75, 75),
+          gpqa: makeCell(78, 78),
+        }),
+      ];
+
+      render(<ChartsPanel models={models} metrics={metrics} theme="dark" />);
+
+      const barChartEl = screen.getByRole("img", {
+        name: /Grouped benchmark bar chart/i,
+      });
+      const chart = echarts.getInstanceByDom(barChartEl);
+      expect(chart).toBeTruthy();
+      expect(chart!.getWidth()).toBe(720);
+
+      // Verify initial echarts.init did not freeze opts.width when clientWidth > 0
+      mockWidth = 860;
+      chart!.resize();
+      expect(chart!.getWidth()).toBe(860);
+
+      const resizeSpy = vi.spyOn(chart!, "resize");
+
+      // Simulate sidebar collapse expanding container width to 1040px
+      mockWidth = 1040;
+      const callback = observerCallbacks.get(barChartEl);
+      expect(callback).toBeTruthy();
+      callback!([], {} as ResizeObserver);
+
+      expect(resizeSpy).toHaveBeenCalledWith({
+        width: 1040,
+        height: 340,
+      });
+      expect(chart!.getWidth()).toBe(1040);
+      expect(barChartEl.querySelector("svg")?.getAttribute("width")).toBe(
+        "1040",
+      );
+    } finally {
+      if (widthDescriptor) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "clientWidth",
+          widthDescriptor,
+        );
+      } else {
+        delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+      }
+      if (heightDescriptor) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "clientHeight",
+          heightDescriptor,
+        );
+      } else {
+        delete (HTMLElement.prototype as { clientHeight?: number })
+          .clientHeight;
+      }
+      vi.stubGlobal("ResizeObserver", originalResizeObserver);
+      getContextSpy.mockRestore();
+    }
   });
 });
 

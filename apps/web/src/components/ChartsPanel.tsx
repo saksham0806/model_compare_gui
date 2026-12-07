@@ -776,20 +776,22 @@ function EChartBox({ option, height = 340, ariaLabel }: EChartBoxProps) {
     const el = containerRef.current;
     if (!el) return;
 
-    const width = el.clientWidth > 0 ? el.clientWidth : 640;
-    const resolvedHeight = el.clientHeight > 0 ? el.clientHeight : height;
-    const instance = echarts.init(el, undefined, {
+    const initOpts: echarts.EChartsInitOpts = {
       renderer: "svg",
-      width,
-      height: resolvedHeight,
-    });
+      ...(el.clientWidth === 0 ? { width: 640 } : {}),
+      ...(el.clientHeight === 0 ? { height } : {}),
+    };
+    const instance = echarts.init(el, undefined, initOpts);
     chartRef.current = instance;
 
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
       observer = new ResizeObserver(() => {
-        if (el.clientWidth > 0 && el.clientHeight > 0) {
-          instance.resize();
+        if (el.clientWidth > 0) {
+          instance.resize({
+            width: el.clientWidth,
+            height: el.clientHeight > 0 ? el.clientHeight : height,
+          });
         }
       });
       observer.observe(el);
