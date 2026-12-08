@@ -4,6 +4,11 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: {
+      "csv-parse/sync": "csv-parse/browser/esm/sync",
+    },
+  },
   server: {
     port: 5173,
     proxy: {

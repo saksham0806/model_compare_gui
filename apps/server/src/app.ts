@@ -17,6 +17,7 @@ import type { SyncEngine } from "./sync/syncEngine.js";
 export interface AppDeps {
   userStateStore: UserStateStore;
   syncEngine: SyncEngine;
+  allowArtificialAnalysisKey?: boolean;
   searchHuggingFace?: (
     query: string,
     timeoutMs?: number,
@@ -238,7 +239,10 @@ export function createApp(deps: AppDeps): Hono {
 
     const { sourceId } = parsed.data;
     if (sourceId !== undefined) {
-      if (!isUpstreamSyncSourceId(sourceId)) {
+      if (
+        !isUpstreamSyncSourceId(sourceId) ||
+        (deps.allowArtificialAnalysisKey === false && sourceId === "artificial_analysis")
+      ) {
         return c.json(
           { error: `Source '${sourceId}' cannot be synced` },
           400,
@@ -438,6 +442,9 @@ export function createApp(deps: AppDeps): Hono {
     const parsed = await parseJsonBody(c, UpdateSettingsBodySchema);
     if (!parsed.ok) {
       return parsed.response;
+    }
+    if (deps.allowArtificialAnalysisKey === false && parsed.data.aaApiKey !== undefined) {
+      return c.json({ error: "Artificial Analysis API keys are unavailable in this workbench" }, 400);
     }
 
     const { settings, aaApiKeyChanged } =

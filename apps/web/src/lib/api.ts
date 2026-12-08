@@ -75,7 +75,9 @@ async function requestJson<T>(
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(url, { ...init, headers });
+  const response = import.meta.env.VITE_PUBLIC_WORKBENCH === "1"
+    ? await (await import("./publicWorkbench.js")).getPublicWorkbench().request(url, { ...init, headers })
+    : await fetch(url, { ...init, headers });
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
     try {

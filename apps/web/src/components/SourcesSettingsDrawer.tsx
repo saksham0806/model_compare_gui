@@ -271,7 +271,7 @@ export function SourcesSettingsDrawer({
           )}
 
           {/* Artificial Analysis Key Form */}
-          <section
+          {import.meta.env.VITE_PUBLIC_WORKBENCH !== "1" && <section
             className="rounded-lg border p-4"
             style={{
               backgroundColor: "var(--bg-surface-elevated)",
@@ -365,7 +365,7 @@ export function SourcesSettingsDrawer({
                 Clear Key
               </button>
             </form>
-          </section>
+          </section>}
 
           {/* Per-Source Sync Diagnostics */}
           <section aria-label="Upstream Sync Sources" className="space-y-3">
@@ -397,7 +397,9 @@ export function SourcesSettingsDrawer({
             </div>
 
             <div className="space-y-2.5">
-              {sources.map((source) => {
+              {sources.filter((source) =>
+                import.meta.env.VITE_PUBLIC_WORKBENCH !== "1" || source.id !== "artificial_analysis"
+              ).map((source) => {
                 const details = SOURCE_DETAILS[source.id];
                 const safeLink =
                   parseSafeExternalUrl(source.attributionUrl) ??

@@ -1,7 +1,9 @@
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { UserStateSchema } from "@model-compare/shared";
 import { afterEach, describe, expect, it } from "vitest";
+import { createUserStateStoreWithStorage } from "./userState.js";
 import { createUserStateStore } from "./userStateStore.js";
 
 describe("UserStateStore", () => {
@@ -233,5 +235,40 @@ describe("UserStateStore", () => {
     const clearedRes = await store.updateSettingsWithChange({ aaApiKey: "   " });
     expect(clearedRes.aaApiKeyChanged).toBe(true);
     expect(clearedRes.settings.hasAaApiKey).toBe(false);
+  });
+});
+
+describe("storage-backed UserStateStore", () => {
+  it("serializes mutations across stores using the storage lock", async () => {
+    let state = UserStateSchema.parse({});
+    let lock: Promise<unknown> = Promise.resolve();
+    const storage = {
+      async read() {
+        return structuredClone(state);
+      },
+      async write(next: typeof state) {
+        state = structuredClone(next);
+      },
+      withWriteLock<T>(callback: () => Promise<T>): Promise<T> {
+        const result = lock.then(callback, callback);
+        lock = result.catch(() => undefined);
+        return result;
+      },
+    };
+    const first = createUserStateStoreWithStorage(storage);
+    const second = createUserStateStoreWithStorage(storage);
+
+    await Promise.all([
+      first.createPool({ name: "First", modelIds: ["a"] }),
+      second.createPool({ name: "Second", modelIds: ["b"] }),
+    ]);
+    expect((await first.read()).pools.map((pool) => pool.name)).toEqual([
+      "First",
+      "Second",
+    ]);
+
+    await expect(first.createPool({ name: "", modelIds: [] })).rejects.toThrow();
+    await second.updateSettings({ theme: "light" });
+    expect((await first.read()).settings.theme).toBe("light");
   });
 });

@@ -598,6 +598,38 @@ describe("Hono REST API routes", () => {
     expect(deleteMissingRes.status).toBe(404);
   });
 
+  it("rejects Artificial Analysis keys and targeted sync in the public workbench", async () => {
+    const userStateStore = createUserStateStore(createTempStateFile());
+    const connectors = makeConnectors();
+    const syncEngine = createSyncEngine({ connectors, userStateStore });
+    const app = createApp({
+      userStateStore,
+      syncEngine,
+      allowArtificialAnalysisKey: false,
+    });
+
+    const keyResult = await app.request("/api/settings", {
+      method: "PUT",
+      body: JSON.stringify({ aaApiKey: "unexpected-key" }),
+    });
+    expect(keyResult.status).toBe(400);
+    expect((await userStateStore.read()).settings.aaApiKey).toBeUndefined();
+
+    const syncResult = await app.request("/api/sync", {
+      method: "POST",
+      body: JSON.stringify({ sourceId: "artificial_analysis" }),
+    });
+    expect(syncResult.status).toBe(400);
+    expect(connectors.artificial_analysis).not.toHaveBeenCalled();
+
+    const themeResult = await app.request("/api/settings", {
+      method: "PUT",
+      body: JSON.stringify({ theme: "light" }),
+    });
+    expect(themeResult.status).toBe(200);
+    expect(await themeResult.json()).toMatchObject({ theme: "light" });
+  });
+
   it("redacts aaApiKey in GET/PUT /api/settings, preserves omitted key, and triggers AA sync only when key changes", async () => {
     const aaConnector = vi
       .fn<(apiKey: string) => Promise<RawModelRecord[]>>()
