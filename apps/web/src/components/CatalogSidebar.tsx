@@ -202,6 +202,7 @@ export interface CatalogSidebarProps {
 }
 
 type AccessFilter = "all" | "open" | "proprietary";
+type SortOrder = "release-date" | "name" | "default";
 
 /**
  * Collapsible left catalog directory with search, multi-facet filtering,
@@ -222,6 +223,7 @@ export function CatalogSidebar({
   const isCollapsed = collapsed ?? internalCollapsed;
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [sortOrder, setSortOrder] = useState<SortOrder>("release-date");
   const [providerFilter, setProviderFilter] = useState("all");
   const [accessFilter, setAccessFilter] = useState<AccessFilter>("all");
   const [minContext, setMinContext] = useState(0);
@@ -327,17 +329,21 @@ export function CatalogSidebar({
     });
 
     return matched.sort((a, b) => {
-      const scoreDiff =
-        (modelScoreCounts.get(b.id) ?? 0) - (modelScoreCounts.get(a.id) ?? 0);
-      if (scoreDiff !== 0) return scoreDiff;
-      const dateDiff =
-        parseReleaseTime(b.releaseDate) - parseReleaseTime(a.releaseDate);
-      if (dateDiff !== 0) return dateDiff;
+      if (sortOrder === "name") return a.name.localeCompare(b.name);
+      if (sortOrder === "default") {
+        const scoreDiff =
+          (modelScoreCounts.get(b.id) ?? 0) - (modelScoreCounts.get(a.id) ?? 0);
+        if (scoreDiff !== 0) return scoreDiff;
+      }
+      const aReleaseTime = parseReleaseTime(a.releaseDate);
+      const bReleaseTime = parseReleaseTime(b.releaseDate);
+      if (aReleaseTime !== bReleaseTime) return bReleaseTime - aReleaseTime;
       return a.name.localeCompare(b.name);
     });
   }, [
     models,
     searchQuery,
+    sortOrder,
     providerFilter,
     accessFilter,
     minContext,
@@ -554,6 +560,29 @@ export function CatalogSidebar({
             }}
           />
         </div>
+
+        <label className="flex flex-col gap-1">
+          <span
+            className="text-[10px] font-medium uppercase"
+            style={{ color: "var(--text-muted)" }}
+          >
+            Sort by
+          </span>
+          <select
+            value={sortOrder}
+            onChange={(e) => setSortOrder(e.target.value as SortOrder)}
+            className="w-full rounded border px-2 py-1.5 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-sky)]"
+            style={{
+              backgroundColor: "var(--bg-input)",
+              borderColor: "var(--border-hairline)",
+              color: "var(--text-primary)",
+            }}
+          >
+            <option value="release-date">Release date (newest first)</option>
+            <option value="name">Name (A–Z)</option>
+            <option value="default">Default (benchmark coverage)</option>
+          </select>
+        </label>
 
         <button
           type="button"

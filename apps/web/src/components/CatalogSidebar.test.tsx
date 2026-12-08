@@ -17,6 +17,98 @@ function makeModel(
 }
 
 describe("CatalogSidebar", () => {
+  it("sorts the catalogue by release date, name, or benchmark coverage", () => {
+    const models = [
+      makeModel({
+        id: "old",
+        name: "Old model",
+        creator: "Provider",
+        releaseDate: "2024-01-01",
+        metrics: {
+          gpqa_diamond: {
+            value: 80,
+            normalized: 80,
+            isInherited: false,
+            isOverridden: false,
+            observations: [],
+          },
+        },
+      }),
+      makeModel({ id: "unknown-z", name: "Z unknown", creator: "Provider" }),
+      makeModel({
+        id: "new-b",
+        name: "B new",
+        creator: "Provider",
+        releaseDate: "2025-01-01",
+      }),
+      makeModel({
+        id: "unknown-a",
+        name: "A unknown",
+        creator: "Provider",
+        releaseDate: "invalid",
+      }),
+      makeModel({
+        id: "new-a",
+        name: "A new",
+        creator: "Provider",
+        releaseDate: "2025-01-01",
+      }),
+    ];
+
+    render(
+      <CatalogSidebar
+        models={models}
+        poolIds={[]}
+        onTogglePool={vi.fn()}
+        onSearchHf={vi.fn()}
+        onImportHf={vi.fn()}
+        onOpenCustomModal={vi.fn()}
+      />,
+    );
+
+    const names = models.map((model) => model.name);
+    const renderedNames = () =>
+      screen
+        .getAllByText((text) => names.includes(text))
+        .map((element) => element.textContent);
+    const sortBy = screen.getByLabelText("Sort by");
+
+    expect(renderedNames()).toEqual([
+      "A new",
+      "B new",
+      "Old model",
+      "A unknown",
+      "Z unknown",
+    ]);
+
+    fireEvent.change(sortBy, { target: { value: "name" } });
+    expect(renderedNames()).toEqual([
+      "A new",
+      "A unknown",
+      "B new",
+      "Old model",
+      "Z unknown",
+    ]);
+
+    fireEvent.change(sortBy, { target: { value: "default" } });
+    expect(renderedNames()).toEqual([
+      "Old model",
+      "A new",
+      "B new",
+      "A unknown",
+      "Z unknown",
+    ]);
+
+    fireEvent.change(sortBy, { target: { value: "release-date" } });
+    expect(renderedNames()).toEqual([
+      "A new",
+      "B new",
+      "Old model",
+      "A unknown",
+      "Z unknown",
+    ]);
+  });
+
   it("filters by search/open-weights, toggles pool membership, and seeds up to 4 distinct flagship providers", () => {
     const models: CanonicalModel[] = [
       {

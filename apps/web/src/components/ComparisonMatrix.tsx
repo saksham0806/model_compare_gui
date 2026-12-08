@@ -35,6 +35,7 @@ export interface ComparisonMatrixProps {
   colorByModelId?: ReadonlyMap<string, string>;
   onToggleSparse?: (show: boolean) => void;
   onToggleNormalized?: (normalized: boolean) => void;
+  onRemoveModel?: (modelId: string) => void;
   onPatchScore: (modelId: string, metricKey: string) => void;
 }
 
@@ -239,6 +240,27 @@ interface PositionedMetricSection extends MetricSection {
   startRowIndex: number;
 }
 
+function RemoveModelButton({
+  label,
+  onClick,
+}: {
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className="ml-auto inline-flex h-6 w-6 shrink-0 items-center justify-center rounded transition-colors hover:bg-[var(--bg-surface-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-sky)]"
+      style={{ color: "var(--text-secondary)" }}
+    >
+      <X className="h-3 w-3" aria-hidden="true" />
+    </button>
+  );
+}
+
 /**
  * Categorized comparison matrix with smart sparse filtering, auto-promoted
  * Core / Shared capability rows, baseline deltas, emerald winners,
@@ -254,6 +276,7 @@ export function ComparisonMatrix({
   colorByModelId,
   onToggleSparse,
   onToggleNormalized,
+  onRemoveModel,
   onPatchScore,
 }: ComparisonMatrixProps) {
   const [selectedCategory, setSelectedCategory] =
@@ -611,6 +634,12 @@ export function ComparisonMatrix({
                             {model.variant}
                           </span>
                         )}
+                        {onRemoveModel && (
+                          <RemoveModelButton
+                            label={`Remove ${model.name}${model.variant ? ` ${model.variant}` : ""} from pool`}
+                            onClick={() => onRemoveModel(model.id)}
+                          />
+                        )}
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
                         <span
@@ -668,6 +697,12 @@ export function ComparisonMatrix({
                       >
                         {id}
                       </span>
+                      {onRemoveModel && (
+                        <RemoveModelButton
+                          label={`Remove ${id} from pool`}
+                          onClick={() => onRemoveModel(id)}
+                        />
+                      )}
                     </div>
                     <p
                       className="mt-1 text-[10px] font-normal"

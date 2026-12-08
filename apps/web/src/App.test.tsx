@@ -5,7 +5,13 @@ import type {
   PublicSettings,
   SyncSourceStatus,
 } from "@model-compare/shared";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.js";
 
@@ -202,6 +208,8 @@ describe("App workbench integration", () => {
     const sources = makeSources();
     const syncCalls: unknown[] = [];
     const overridePayloads: unknown[] = [];
+    const poolUpdates: Array<Pick<PoolPreset, "modelIds" | "baselineModelId">> =
+      [];
 
     const fetchMock = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -218,6 +226,16 @@ describe("App workbench integration", () => {
         }
         if (url === "/api/pools" && method === "GET") {
           return new Response(JSON.stringify({ pools: [pool] }), {
+            status: 200,
+          });
+        }
+        if (url === "/api/pools/pool-1" && method === "PATCH") {
+          const body = JSON.parse(String(init?.body)) as Pick<
+            PoolPreset,
+            "modelIds" | "baselineModelId"
+          >;
+          poolUpdates.push(body);
+          return new Response(JSON.stringify({ pool: { ...pool, ...body } }), {
             status: 200,
           });
         }
@@ -355,6 +373,26 @@ describe("App workbench integration", () => {
       expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
       expect(clickSpy).toHaveBeenCalledTimes(1);
       expect(revokeObjectUrlSpy).toHaveBeenCalledTimes(1);
+
+      const matrix = within(screen.getByLabelText("Comparison Matrix"));
+      const claudeColumn = matrix.getByRole("columnheader", {
+        name: /Claude 4\.5/i,
+      });
+      fireEvent.click(
+        within(claudeColumn).getByRole("button", { name: /Remove Claude 4\.5/i }),
+      );
+
+      await waitFor(() => {
+        expect(
+          matrix.queryByRole("columnheader", { name: /Claude 4\.5/i }),
+        ).toBeNull();
+        expect(
+          matrix.getByRole("columnheader", { name: /GPT-5/i }),
+        ).toBeTruthy();
+        expect(poolUpdates).toEqual([
+          { modelIds: ["openai/gpt-5"], baselineModelId: null },
+        ]);
+      });
     } finally {
       Object.defineProperty(URL, "createObjectURL", {
         configurable: true,

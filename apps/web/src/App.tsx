@@ -110,6 +110,10 @@ export function App() {
     });
   };
 
+  const handleRemoveModel = (modelId: string) => {
+    runAction(() => workbench.removePoolModel(modelId));
+  };
+
   const handleExportCsv = () => {
     if (resolvedPoolModels.length === 0) return;
     const csv = exportComparisonToCsv(resolvedPoolModels, exportMetrics);
@@ -180,9 +184,7 @@ export function App() {
             baselineModelId={workbench.baselineModelId}
             presets={workbench.pools}
             activePoolId={workbench.activePoolId}
-            onRemoveModel={(id) =>
-              runAction(() => workbench.removePoolModel(id))
-            }
+            onRemoveModel={handleRemoveModel}
             onPinBaseline={(id) => runAction(() => workbench.pinBaseline(id))}
             onSelectPreset={(id) => runAction(() => workbench.selectPreset(id))}
             onSavePreset={(name) => runAction(() => workbench.savePreset(name))}
@@ -300,6 +302,7 @@ export function App() {
                 colorByModelId={colorByModelId}
                 onToggleSparse={workbench.setShowSparse}
                 onToggleNormalized={setNormalizedMode}
+                onRemoveModel={handleRemoveModel}
                 onPatchScore={(modelId, metricKey) =>
                   setOverrideTarget({ modelId, metricKey })
                 }
